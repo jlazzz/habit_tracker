@@ -10,6 +10,9 @@ const MAX_CALENDAR_WEEKS = 53;
 // Day ratings, worst to best; stored as 1, 2, 3
 const RATINGS = [{ value: 1, label: 'Bad' }, { value: 2, label: 'Okay' }, { value: 3, label: 'Good' }];
 const MAX_NOTES_SHOWN = 40;
+// What a thing on the To try list can be
+const TRY_KINDS = [{ value: 'place', label: 'Place', plural: 'Places' }, { value: 'experience', label: 'Experience', plural: 'Experiences' },
+    { value: 'hobby', label: 'Hobby', plural: 'Hobbies' }, { value: 'recipe', label: 'Recipe', plural: 'Recipes' }];
 // The parts of life a habit can belong to
 const AREAS = [{ value: 'body', label: 'Body' }, { value: 'mind', label: 'Mind' }, { value: 'people', label: 'People' }, { value: 'learning', label: 'Learning' }];
 // Wording for the two "days since" lists: things to do now and then, and people to stay in touch with
@@ -22,6 +25,10 @@ const state = {
     habits: [],
     tasks: [],
     days: {},                 // date string -> { rating, note }
+    tries: [],
+    tryFilter: loadSetting('tryFilter', 'all'),   // 'all' or a kind
+    tryKind: loadSetting('tryKind', null),        // kind given to the next thing added
+    openTry: null,            // id of the done item whose rating and note are open for editing
     day: startOfToday(),      // the day shown on the Today view
     period: loadSetting('period', '30'),
     sort: loadSetting('sort', { key: 'rate', descending: true }),
@@ -655,26 +662,30 @@ async function showDay(date) {
     render();
 }
 
-function renderDayEntry() {
-    const dayString = localDateString(state.day);
-    const entry = state.days[dayString] || { rating: null, note: '' };
-
-    const rating = document.getElementById('rating');
-    rating.innerHTML = '';
+// Fill a .rating element with the Bad / Okay / Good buttons. onPick gets the new rating,
+// or null when the chosen one is pressed again to clear it.
+function fillRating(container, current, onPick) {
+    container.innerHTML = '';
     RATINGS.forEach(({ value, label }) => {
-        const selected = entry.rating === value;
+        const selected = current === value;
         const button = el('button');
         button.type = 'button';
         button.setAttribute('role', 'radio');
         button.setAttribute('aria-checked', String(selected));
         button.appendChild(ratingMark(value));
         button.appendChild(document.createTextNode(label));
-        // Pressing the chosen rating again clears it
-        button.addEventListener('click', async () => {
-            await saveDay(dayString, { rating: selected ? null : value });
-            renderDayEntry();
-        });
-        rating.appendChild(button);
+        button.addEventListener('click', () => onPick(selected ? null : value));
+        container.appendChild(button);
+    });
+}
+
+function renderDayEntry() {
+    const dayString = localDateString(state.day);
+    const entry = state.days[dayString] || { rating: null, note: '' };
+
+    fillRating(document.getElementById('rating'), entry.rating, async (rating) => {
+        await saveDay(dayString, { rating });
+        renderDayEntry();
     });
 
     // Leave the box alone while it is being typed in
@@ -732,6 +743,189 @@ function renderSinceList(kind, today) {
         li.appendChild(rowActions(name, task.name,
             (newName) => renameTask(task.id, newName), () => deleteTask(task.id)));
         taskList.appendChild(li);
+    });
+}
+
+// ---------- To try ----------
+
+async function fetchTries() {
+    const tries = await api('GET', '/tries');
+    if (tries) {
+        state.tries = tries;
+        render();
+    }
+}
+
+async function updateTry(id, changes) {
+    await api('PATCH', `/tries/${id}`, changes);
+    fetchTries();
+}
+
+async function deleteTry(id) {
+    await api('DELETE', `/tries/${id}`);
+    fetchTries();
+}
+
+function tryKindLabel(value) {
+    const kind = TRY_KINDS.find(k => k.value === value);
+    return kind ? kind.label : null;
+}
+
+// A row of underlined text choices. options: [{ value, label }]; onPick gets the value pressed.
+function fillChoices(container, options, current, role, onPick) {
+    container.innerHTML = '';
+    options.forEach(({ value, label }) => {
+        const button = el('button', '', label);
+        button.type = 'button';
+        if (role === 'radio') button.setAttribute('role', 'radio');
+        button.setAttribute(role === 'radio' ? 'aria-checked' : 'aria-pressed', String(current === value));
+        button.addEventListener('click', () => onPick(value));
+        container.appendChild(button);
+    });
+}
+
+// "Place · added Sat 3 Oct", plus the link if it has one
+function tryCaption(item, text) {
+    const caption = el('p', 'label');
+    if (item.done && item.rating) caption.appendChild(ratingMark(item.rating));
+    caption.appendChild(el('span', '', [tryKindLabel(item.kind), text].filter(Boolean).join(' · ')));
+    if (item.link) {
+        const link = el('a', '', 'Link →');
+        link.href = item.link;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        caption.appendChild(link);
+    }
+    return caption;
+}
+
+function tryEditActions(item, nameElement) {
+    const fragment = document.createDocumentFragment();
+    fragment.appendChild(rowActions(nameElement, item.title,
+        (title) => updateTry(item.id, { title }), () => deleteTry(item.id)));
+    const kindRow = el('div', 'actions area-row');
+    kindRow.appendChild(el('span', 'label', 'Kind'));
+    const choices = el('div', 'sorts');
+    choices.setAttribute('role', 'radiogroup');
+    choices.setAttribute('aria-label', `Kind of ${item.title}`);
+    // Pressing the chosen kind again clears it
+    fillChoices(choices, TRY_KINDS, item.kind, 'radio', (kind) => updateTry(item.id, { kind: item.kind === kind ? null : kind }));
+    kindRow.appendChild(choices);
+    fragment.appendChild(kindRow);
+    return fragment;
+}
+
+function renderTry() {
+    const shown = state.tries.filter(item => state.tryFilter === 'all' || item.kind === state.tryFilter);
+    // Newest additions first; most recently done first
+    const open = shown.filter(item => !item.done).sort((a, b) => b.id - a.id);
+    const done = shown.filter(item => item.done).sort((a, b) => b.done.localeCompare(a.done) || b.id - a.id);
+
+    const waiting = state.tries.filter(item => !item.done).length;
+    const tally = document.getElementById('try-tally');
+    tally.innerHTML = '';
+    tally.appendChild(el('span', 'count', String(waiting)));
+    tally.appendChild(el('span', 'total', 'to try'));
+    tally.setAttribute('aria-label', `${waiting} to try`);
+
+    fillChoices(document.getElementById('try-kind'), TRY_KINDS, state.tryKind, 'radio', (kind) => {
+        state.tryKind = state.tryKind === kind ? null : kind;
+        saveSetting('tryKind', state.tryKind);
+        renderTry();
+    });
+    fillChoices(document.getElementById('try-filter'),
+        [{ value: 'all', label: 'All' }, ...TRY_KINDS.map(k => ({ value: k.value, label: k.plural }))],
+        state.tryFilter, 'toggle', (filter) => {
+            state.tryFilter = filter;
+            saveSetting('tryFilter', filter);
+            renderTry();
+        });
+
+    const openList = document.getElementById('try-list');
+    openList.innerHTML = '';
+    if (open.length === 0) {
+        openList.appendChild(el('li', 'empty', state.tryFilter === 'all'
+            ? 'Nothing waiting. Add something you would like to try.' : 'Nothing of this kind waiting.'));
+    }
+    open.forEach(item => {
+        const li = document.createElement('li');
+        const row = el('div', 'try');
+        const body = document.createElement('div');
+        const name = el('div', 'name', item.title);
+        body.appendChild(name);
+        body.appendChild(tryCaption(item, item.created ? `Added ${shortDate(parseLocalDate(item.created))}` : ''));
+        row.appendChild(body);
+        // Marking it done opens its rating and note straight away
+        row.appendChild(textButton('Done', 'box-button', () => {
+            state.openTry = item.id;
+            updateTry(item.id, { done: localDateString(new Date()) });
+        }));
+        li.appendChild(row);
+        li.appendChild(tryEditActions(item, name));
+        openList.appendChild(li);
+    });
+
+    const thisMonth = localDateString(new Date()).slice(0, 7);
+    const allDone = state.tries.filter(item => item.done);
+    document.getElementById('tried-count').textContent =
+        `${allDone.length} done · ${allDone.filter(item => item.done.startsWith(thisMonth)).length} this month`;
+
+    const doneList = document.getElementById('tried-list');
+    doneList.innerHTML = '';
+    if (done.length === 0) {
+        doneList.appendChild(el('li', 'empty', state.tryFilter === 'all' ? 'Nothing done yet.' : 'Nothing of this kind done yet.'));
+    }
+    done.forEach(item => {
+        const li = document.createElement('li');
+        const editing = state.openTry === item.id;
+        const row = el('div', 'try done');
+        const body = document.createElement('div');
+        const name = el('div', 'name', item.title);
+        body.appendChild(name);
+        const rated = item.rating ? ` · ${ratingLabel(item.rating)}` : '';
+        body.appendChild(tryCaption(item, `Done ${shortDate(parseLocalDate(item.done))}${rated}`));
+        if (item.note && !editing) body.appendChild(el('p', 'said', item.note));
+        row.appendChild(body);
+        row.appendChild(textButton(editing ? 'Close' : (item.rating || item.note ? 'Change' : 'Rate it'), 'text-button', () => {
+            state.openTry = editing ? null : item.id;
+            renderTry();
+        }));
+        li.appendChild(row);
+
+        if (editing) {
+            const editor = el('div', 'try-editor');
+            const rating = el('div', 'rating');
+            rating.setAttribute('role', 'radiogroup');
+            rating.setAttribute('aria-label', `How ${item.title} went`);
+            fillRating(rating, item.rating, (value) => updateTry(item.id, { rating: value }));
+            editor.appendChild(rating);
+
+            const note = el('textarea', 'rename');
+            note.rows = 1;
+            note.value = item.note;
+            note.maxLength = 5000;
+            note.placeholder = 'How was it?';
+            note.setAttribute('aria-label', `Note about ${item.title}`);
+            // The box grows with its text, and saves on leaving it
+            const fit = () => {
+                note.style.height = 'auto';
+                note.style.height = `${note.scrollHeight}px`;
+            };
+            note.addEventListener('input', fit);
+            note.addEventListener('change', () => updateTry(item.id, { note: note.value }));
+            editor.appendChild(note);
+            requestAnimationFrame(fit);
+
+            const more = el('div', 'choice-row');
+            more.appendChild(textButton('Not done after all', 'text-button', () => {
+                state.openTry = null;
+                updateTry(item.id, { done: null });
+            }));
+            editor.appendChild(more);
+            li.appendChild(editor);
+        }
+        li.appendChild(tryEditActions(item, name));
+        doneList.appendChild(li);
     });
 }
 
@@ -1052,6 +1246,35 @@ function renderAreas(summary) {
     document.getElementById('area-note').textContent = sentences.join(' ');
 }
 
+// New things done within the period, newest first
+function renderNewThings(summary) {
+    const fromString = localDateString(summary.range.from);
+    const lastString = localDateString(summary.range.to);
+    const tried = state.tries.filter(item => item.done && item.done >= fromString && item.done <= lastString)
+        .sort((a, b) => b.done.localeCompare(a.done) || b.id - a.id);
+    document.getElementById('new-things-count').textContent = `${tried.length} tried`;
+
+    const container = document.getElementById('new-things');
+    container.innerHTML = '';
+    if (tried.length === 0) {
+        container.appendChild(el('p', 'empty', 'Nothing new tried in this period.'));
+        return;
+    }
+    for (const item of tried) {
+        const row = el('div', 'log');
+        row.appendChild(el('span', 'name', item.title));
+        row.appendChild(el('span', 'label', [tryKindLabel(item.kind), shortDate(parseLocalDate(item.done))].filter(Boolean).join(' · ')));
+        const detail = el('span', 'detail');
+        if (item.rating) {
+            detail.appendChild(ratingMark(item.rating));
+            detail.appendChild(document.createTextNode(` ${ratingLabel(item.rating)}${item.note ? ' · ' : ''}`));
+        }
+        detail.appendChild(document.createTextNode(item.note));
+        if (item.rating || item.note) row.appendChild(detail);
+        container.appendChild(row);
+    }
+}
+
 // kind: 'task' or 'person'
 function renderLogs(kind, today) {
     const wording = SINCE_LISTS[kind];
@@ -1103,6 +1326,7 @@ function renderRecord() {
     renderWeekdays(summary);
     renderAreas(summary);
     renderEntries(summary, today);
+    renderNewThings(summary);
     renderLogs('task', today);
     renderLogs('person', today);
 }
@@ -1110,18 +1334,22 @@ function renderRecord() {
 // ---------- page ----------
 
 function currentView() {
-    return location.hash === '#/record' ? 'record' : 'today';
+    if (location.hash === '#/record') return 'record';
+    if (location.hash === '#/try') return 'try';
+    return 'today';
 }
 
 function render() {
     const view = currentView();
     document.getElementById('view-today').hidden = view !== 'today';
     document.getElementById('view-record').hidden = view !== 'record';
+    document.getElementById('view-try').hidden = view !== 'try';
     document.querySelectorAll('.masthead a').forEach(link => {
         if (link.dataset.view === view) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');
     });
     if (view === 'today') renderToday();
+    else if (view === 'try') renderTry();
     else renderRecord();
 }
 
@@ -1141,6 +1369,15 @@ document.getElementById('task-form').addEventListener('submit', (e) => {
         addTask(taskInput, 'task');
         document.getElementById('task-input').value = '';
     }
+});
+
+document.getElementById('try-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('try-input');
+    const title = input.value.trim();
+    if (!title) return;
+    input.value = '';
+    if (await api('POST', '/tries', { title, kind: state.tryKind, created: localDateString(new Date()) })) fetchTries();
 });
 
 document.getElementById('person-form').addEventListener('submit', (e) => {
@@ -1260,6 +1497,7 @@ render();
 fetchHabits();
 fetchTasks();
 fetchDays();
+fetchTries();
 
 // A page left open overnight moves on to the new day by itself
 setInterval(() => {

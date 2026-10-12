@@ -40,24 +40,25 @@ pytest
 `tests/test_app.py` covers the API, the schema migrations, and backups.
 
 ```bash
-tests/e2e/run.sh             # browser checks, all three scripts
+tests/e2e/run.sh             # browser checks, all four scripts
 tests/e2e/run.sh layout.py   # just one
 ```
 
-The browser checks run Playwright in Docker against a throwaway instance on `127.0.0.1:5001`, so they need Docker but nothing installed on the host, and never touch the live container or its data. The first run downloads a browser image of about 2 GB. `core.py` covers Today, Record and the statistics (seeded history with hand-worked expected numbers); `day.py` covers ratings, notes, task undo, reordering and removing habits; `layout.py` covers colour, the theme toggle and phone widths. The clock is faked to 22:30 on 11 Oct 2026 in Toronto, a time when the UTC date is already the next day.
+The browser checks run Playwright in Docker against a throwaway instance on `127.0.0.1:5001`, so they need Docker but nothing installed on the host, and never touch the live container or its data. The first run downloads a browser image of about 2 GB. `core.py` covers Today, Record and the statistics (seeded history with hand-worked expected numbers); `day.py` covers ratings, notes, task undo, reordering and removing habits, areas and people; `try.py` covers the To try page; `layout.py` covers colour, the theme toggle and phone widths. The clock is faked to 22:30 on 11 Oct 2026 in Toronto, a time when the UTC date is already the next day.
 
 ## Layout
 
 - `app.py` — the whole backend: schema, migration, backups, and all routes.
-- `templates/index.html` — the single page, holding two views switched by URL hash: Today (`#/today`, the default) and Record (`#/record`).
+- `templates/index.html` — the single page, holding three views switched by URL hash: Today (`#/today`, the default), To try (`#/try`) and Record (`#/record`).
 - `static/script.js` — all frontend logic: date helpers, statistics, and rendering for both views.
 - `static/style.css` — all styling. Colours and fonts are CSS variables at the top. The dark values are listed twice on purpose: once for a device that asks for dark, once for `data-theme="dark"` set by the toggle. Change both together.
 - `static/fonts/` — Fraunces (variable, roman and italic) and IBM Plex Mono, served locally so the page works without internet.
 
-## The two views
+## The three views
 
 - **Today** is the main page: one row per habit to tick off for the day on screen, a count of how many are done, a Bad / Okay / Good rating and a free-text note for the day, a People list (who you want to stay in touch with, most overdue first) and the "days since" tasks. Previous/next day buttons allow back-filling past days. Up/Down, Rename, Delete and each habit's area (Body, Mind, People, Learning, or none) are hidden until an Edit button is pressed; there is one beside each list ("Edit habits", "Edit people", "Edit tasks") and either turns editing on for both. A task done today shows Undo instead of Done today.
-- **Record** is history and trends for a chosen period (7D, 30D, 90D, 1Y, All): headline figures, the day ratings as a calendar of coloured squares with the notes listed under it, a completion chart (daily bars, weekly above 92 days), a weekday breakdown, a breakdown by area with a sentence on what is neglected, and one entry per habit with a calendar of squares, sortable by rate, change, streak, best streak or name. Period and sort are remembered in `localStorage`.
+- **To try** is a list of one-off new things (a place, an experience, a hobby, a recipe, or none of these), newest first, filterable by kind. Text containing a web link is split into a title and a link. Pressing Done moves an item to the Done list and opens its Bad / Okay / Good rating and note; "Not done after all" puts it back. It is a list the owner fills in; it deliberately does not recommend things.
+- **Record** is history and trends for a chosen period (7D, 30D, 90D, 1Y, All): headline figures, the day ratings as a calendar of coloured squares with the notes listed under it, a completion chart (daily bars, weekly above 92 days), a weekday breakdown, a breakdown by area with a sentence on what is neglected, the new things tried in the period, and one entry per habit with a calendar of squares, sortable by rate, change, streak, best streak or name. Period and sort are remembered in `localStorage`.
 
 - The masthead has a light/dark toggle. With no saved choice the page follows the device; the toggle pins one on that device (`localStorage`, applied by a small inline script in `<head>` before first paint).
 - Phone layout is the `max-width: 560px` block in the stylesheet, plus larger touch targets for coarse pointers. It was checked at 320, 360, 390 and 430 px wide.
@@ -80,6 +81,8 @@ After a UI change, run `tests/e2e/run.sh` and look at the screenshots it saves i
 | `/tasks` | GET, POST | "Days since" items of both kinds: `{id, name, last_done, kind, log: [dates]}`. `kind` is `task` (default) or `person`; the page splits them into two lists |
 | `/tasks/<id>` | PATCH, DELETE | PATCH takes `name` and/or `last_done` (date or null); a date is also added to the log |
 | `/tasks/<id>/log/<date>` | DELETE | Undo: removes that day from the log; `last_done` falls back to the previous entry |
+| `/tries` | GET, POST | Things to try: `{id, title, kind, link, created, done, rating, note}`. POST takes `title` (a link inside it is pulled out), optional `kind` and `created` |
+| `/tries/<id>` | PATCH, DELETE | PATCH takes any of `title`, `kind`, `link`, `done` (date or null), `rating`, `note` |
 | `/days` | GET | `[{date, rating, note}]` for every day that has either |
 | `/days/<date>` | PUT | Body may carry `rating` (1 bad, 2 okay, 3 good, null clears) and/or `note`; the field left out is kept |
 
@@ -91,8 +94,9 @@ Errors come back as `{error: "..."}` with 400 / 404 / 409, and the page shows th
 - `habit_history(habit_id -> habits.id ON DELETE CASCADE, date, PRIMARY KEY(habit_id, date))` — a row means "done that day"; unchecking deletes the row.
 - `tasks(id, name, last_done, kind, UNIQUE(kind, name))` — tasks and people share this table and all its routes; only the wording differs (`KINDS` in `app.py`, `SINCE_LISTS` in `script.js`)
 - `task_log(task_id -> tasks.id ON DELETE CASCADE, date, PRIMARY KEY(task_id, date))` — every day a task was done
+- `tries(id, title, kind, link, created, done, rating, note)` — `done` is NULL until it has been tried; `kind` is one of `TRY_KINDS` or NULL; only http(s) links are stored
 - `days(date PRIMARY KEY, rating, note)` — a row exists only while the day has a rating or a note
-- `PRAGMA user_version` holds the schema version (currently 4). The app refuses to start on a database newer than its code, so deploying an older commit after a migration needs a restore from `backups/` first. Older databases are migrated step by step on startup, each step after saving a copy to `backups/data-pre-migration-v<N>.db`. Add new schema changes as a new `migrate_vN` step rather than editing the existing ones.
+- `PRAGMA user_version` holds the schema version (currently 5). The app refuses to start on a database newer than its code, so deploying an older commit after a migration needs a restore from `backups/` first. Older databases are migrated step by step on startup, each step after saving a copy to `backups/data-pre-migration-v<N>.db`. Add new schema changes as a new `migrate_vN` step rather than editing the existing ones.
 
 ## Things to know before changing code
 

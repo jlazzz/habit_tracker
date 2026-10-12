@@ -18,9 +18,10 @@
 <body>
     <div class="page">
         <header class="masthead">
-            <span>Habit Tracker</span>
+            <span>Habit<span class="wide-only"> Tracker</span></span>
             <nav>
                 <a href="#/today" data-view="today">Today</a>
+                <a href="#/try" data-view="try">To try</a>
                 <a href="#/record" data-view="record">Record</a>
                 <button type="button" id="theme-toggle"></button>
             </nav>
@@ -82,6 +83,40 @@
             </form>
         </main>
 
+        <!-- To try: one-off new things, and what came of them -->
+        <main id="view-try" hidden>
+            <section class="headline">
+                <div>
+                    <p class="label">To try</p>
+                    <h1><em>Something</em><br>new</h1>
+                </div>
+                <div class="tally" id="try-tally"></div>
+            </section>
+
+            <form id="try-form" class="add">
+                <input type="text" id="try-input" placeholder="Something new, or a link&hellip;" aria-label="Something new to try" required>
+                <button type="submit" class="text-button">Add to list</button>
+            </form>
+            <div class="choice-row">
+                <span class="label">Kind</span>
+                <div class="sorts" id="try-kind" role="radiogroup" aria-label="Kind of thing to add"></div>
+            </div>
+
+            <div class="daynav">
+                <div class="sorts" id="try-filter" role="group" aria-label="Show"></div>
+                <span class="spacer"></span>
+                <button type="button" class="text-button edit-toggle" id="edit-tries" data-label="Edit list" aria-pressed="false">Edit list</button>
+            </div>
+            <div class="progress"></div>
+            <ul id="try-list" class="rows"></ul>
+
+            <div class="section-head">
+                <h2>Done</h2>
+                <span class="label" id="tried-count"></span>
+            </div>
+            <ul id="tried-list" class="rows"></ul>
+        </main>
+
         <!-- Record: history and trends -->
         <main id="view-record" hidden>
             <section class="headline record-headline">
@@ -138,6 +173,12 @@
                 </div>
             </div>
             <div id="entries"></div>
+
+            <div class="section-head">
+                <h2>New things</h2>
+                <span class="label" id="new-things-count"></span>
+            </div>
+            <div id="new-things"></div>
 
             <div class="section-head">
                 <h2>Days since</h2>

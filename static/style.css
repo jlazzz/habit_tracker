@@ -136,6 +136,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
     border-bottom: 1px solid var(--ink);
 }
 .masthead nav { display: flex; gap: 22px; align-items: baseline; }
+.masthead span, .masthead a, #theme-toggle { white-space: nowrap; }
 #theme-toggle { color: var(--muted); display: inline-flex; align-items: center; gap: 7px; padding-bottom: 14px; margin-bottom: -15px; }
 #theme-toggle:hover { color: var(--ink); }
 /* Half-filled disc: the usual sign for a light/dark switch */
@@ -299,6 +300,23 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
 .task .since .label { display: inline; margin-left: 6px; }
 .task + .actions { padding-left: 0; }
 
+/* To try */
+.choice-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin-top: 10px; }
+.try { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 20px; padding: 16px 0; }
+.try .name { font-size: 22px; overflow-wrap: anywhere; }
+.try .label { margin-top: 5px; line-height: 1.7; }
+.try .label .mark { margin-right: 8px; vertical-align: -1px; }
+.try .label a { margin-left: 9px; white-space: nowrap; }
+.try .label a, .log .label a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--rule); }
+.try .label a:hover { border-bottom-color: var(--ink); }
+.try .said, .log .said { margin: 6px 0 0; color: var(--muted); font-style: italic; font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.try.done .name { color: var(--muted); }
+.try-editor { padding: 0 0 16px; }
+.try-editor .rename { display: block; margin-top: 12px; font-style: normal; resize: none; overflow: hidden; line-height: 1.45; }
+.try-editor .rename::placeholder { color: var(--muted); font-style: italic; }
+.try-editor .choice-row { margin-top: 6px; gap: 0 22px; }
+.try + .actions, .try-editor + .actions { padding-left: 0; }
+
 /* Record */
 .periods, .area-choice { display: flex; gap: 0; border: 1px solid var(--ink); }
 .periods { align-self: flex-end; }
@@ -332,7 +350,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
 
 .sorts { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; }
 .sorts button { color: var(--muted); padding: 4px 0; border-bottom: 1px solid transparent; }
-.sorts button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--primary); }
+/* Underlined with the text, not the box, so the line stays close when the button is padded for touch */
+.sorts button[aria-pressed="true"], .sorts button[aria-checked="true"] { color: var(--ink); text-decoration: underline 1px var(--primary); text-underline-offset: 6px; }
 
 .entry { padding: 22px 0 24px; border-bottom: 1px solid var(--rule); }
 .entry-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
@@ -404,6 +423,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
 @media (max-width: 360px) {
     .masthead, .masthead a, #theme-toggle { letter-spacing: 0.07em; }
     .masthead nav { gap: 12px; }
+}
+
+/* Phones: the name shortens to "Habit" so the menu keeps to one line */
+@media (max-width: 400px) {
+    .wide-only { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

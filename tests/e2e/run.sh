@@ -3,7 +3,7 @@
 # Each script gets its own throwaway instance on 127.0.0.1:5001 with an empty database;
 # the live container and its data are never touched. Screenshots land in tests/e2e/shots/.
 #
-#   tests/e2e/run.sh             # all three
+#   tests/e2e/run.sh             # all four
 #   tests/e2e/run.sh layout.py   # just one
 cd "$(dirname "$0")/../.." || exit 1
 PLAYWRIGHT=mcr.microsoft.com/playwright/python:v1.49.0-noble
@@ -11,7 +11,7 @@ PLAYWRIGHT=mcr.microsoft.com/playwright/python:v1.49.0-noble
 docker build -q -t habit_tracker-e2e . >/dev/null || exit 1
 mkdir -p tests/e2e/shots
 status=0
-for script in "${@:-core.py day.py layout.py}"; do
+for script in "${@:-core.py day.py try.py layout.py}"; do
     for name in $script; do
         echo "== $name"
         data=$(mktemp -d)

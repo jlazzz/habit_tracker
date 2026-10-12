@@ -67,6 +67,8 @@ Use these classes before inventing a new control.
 - `.text-button` — a plain uppercase text action (Add, Rename, Previous day). `.text-button.danger` for Delete.
 - `.box-button` — an outlined action that needs more weight (Done today, Undo).
 - Segmented control — a row of joined outlined buttons with the chosen one filled blue (`.periods`, `.rating`, `.area-choice`). Use for a choice among two to five options. Where "none" is allowed, pressing the chosen one again clears it; do not add a "None" segment. Do not use a `<select>`: it cannot be styled to match and zooms the page on phones.
+- `.sorts` — a row of plain text choices with the chosen one underlined in blue; it wraps on narrow screens. Use it where a segmented control would be too wide for a phone (sort order, filters, kinds). Build it with `fillChoices()`.
+- `fillRating()` — fills a `.rating` element with the Bad / Okay / Good buttons. Anything that gets rated uses this, with the same three levels.
 - `.weekday` rows inside `.weekdays` — label, track, percentage. Use for any short list of shares (weekdays, areas); add `.wide` for longer labels.
 - `.section-head` — italic blue heading on an ink rule, with an optional control or label on the right.
 - `.rows` — a list separated by hairlines. `.actions` under a row holds its edit-mode buttons.

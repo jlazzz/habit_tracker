@@ -14,12 +14,28 @@ BACKUP_DIR = os.environ.get("BACKUP_DIR", os.path.join(os.path.dirname(os.path.a
 # Number of daily backups to keep; 0 disables backups
 BACKUP_KEEP = int(os.environ.get("BACKUP_KEEP", "14"))
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 # The parts of life a habit can belong to; a habit may also have none
 AREAS = ('body', 'mind', 'people', 'learning')
 # The "days since" lists: things to do now and then, and people to stay in touch with
 KINDS = {'task': 'Task', 'person': 'Person'}
+# What a thing on the "to try" list can be; it may also be none of these
+TRY_KINDS = ('place', 'experience', 'hobby', 'recipe')
+TITLE_MAX_LENGTH = 300
+LINK_RE = re.compile(r"https?://\S+")
 NOTE_MAX_LENGTH = 5000
+TRIES_TABLE = """
+        CREATE TABLE IF NOT EXISTS tries (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            kind TEXT,
+            link TEXT,
+            created TEXT,
+            done TEXT,
+            rating INTEGER,
+            note TEXT NOT NULL DEFAULT ''
+        )
+        """
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 DAILY_BACKUP_RE = re.compile(r"data-\d{4}-\d{2}-\d{2}\.db")
 
@@ -167,6 +183,15 @@ def migrate_v4():
     finally:
         conn.close()
 
+# Version 5 adds the list of new things to try
+def migrate_v5():
+    backup_db("pre-migration-v5")
+    conn = sqlite3.connect(DB_PATH, isolation_level=None)
+    try:
+        conn.executescript("BEGIN;" + TRIES_TABLE.replace("IF NOT EXISTS ", "") + "; PRAGMA user_version = 5; COMMIT;")
+    finally:
+        conn.close()
+
 def schema_version():
     with db() as conn:
         return conn.execute("PRAGMA user_version").fetchone()[0]
@@ -188,6 +213,8 @@ def init_db():
         migrate_v3()
     if schema_version() == 3:
         migrate_v4()
+    if schema_version() == 4:
+        migrate_v5()
 
     with db() as conn:
         conn.execute("""
@@ -229,6 +256,7 @@ def init_db():
             note TEXT NOT NULL DEFAULT ''
         )
         """)
+        conn.execute(TRIES_TABLE)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 def is_date(value):
@@ -454,6 +482,100 @@ def set_day(day):
                 ON CONFLICT(date) DO UPDATE SET rating = excluded.rating, note = excluded.note
             """, (day, rating, note))
     return jsonify({"date": day, "rating": rating, "note": note}), 200
+
+TRY_COLUMNS = ('id', 'title', 'kind', 'link', 'created', 'done', 'rating', 'note')
+
+def try_json(row):
+    return dict(zip(TRY_COLUMNS, row))
+
+def is_rating(value):
+    return value is None or (type(value) is int and value in (1, 2, 3))
+
+# Only web links are kept, so a stored link can never be a javascript: or file: URL
+def is_link(value):
+    return value is None or (isinstance(value, str) and LINK_RE.fullmatch(value) is not None and len(value) <= 2000)
+
+# "Ramen place https://example.com/ramen" -> title "Ramen place", link the URL.
+# A bare link gets a readable title from its address.
+def split_title_and_link(text):
+    match = LINK_RE.search(text)
+    if not match:
+        return text.strip(), None
+    link = match.group(0)
+    title = " ".join((text[:match.start()] + text[match.end():]).split())
+    if not title:
+        title = re.sub(r"^https?://(www\.)?", "", link).rstrip("/")
+    return title, link
+
+@app.route('/tries', methods=['GET', 'POST'])
+def manage_tries():
+    with db() as conn:
+        if request.method == 'GET':
+            c = conn.execute(f"SELECT {', '.join(TRY_COLUMNS)} FROM tries ORDER BY id")
+            return jsonify([try_json(row) for row in c.fetchall()])
+
+        data = body()
+        text = data.get('title')
+        title, link = split_title_and_link(text) if isinstance(text, str) else ('', None)
+        kind = data.get('kind')
+        created = data.get('created', date.today().isoformat())
+        if not title or len(title) > TITLE_MAX_LENGTH:
+            return jsonify({"error": f"A title of at most {TITLE_MAX_LENGTH} characters is required"}), 400
+        if kind is not None and kind not in TRY_KINDS:
+            return jsonify({"error": TRY_KIND_ERROR}), 400
+        if not is_date(created) or not is_link(link):
+            return jsonify({"error": "created must be a YYYY-MM-DD date and any link a web address"}), 400
+        c = conn.execute("INSERT INTO tries (title, kind, link, created) VALUES (?, ?, ?, ?)", (title, kind, link, created))
+        row = conn.execute(f"SELECT {', '.join(TRY_COLUMNS)} FROM tries WHERE id = ?", (c.lastrowid,)).fetchone()
+        return jsonify(try_json(row)), 201
+
+TRY_KIND_ERROR = "kind must be one of " + ", ".join(TRY_KINDS) + ", or null"
+
+# Any of title, kind, link, done (a date, or null for not done yet), rating and note; what is left out is kept
+@app.route('/tries/<int:try_id>', methods=['PATCH', 'DELETE'])
+def manage_try(try_id):
+    with db() as conn:
+        if request.method == 'DELETE':
+            c = conn.execute("DELETE FROM tries WHERE id = ?", (try_id,))
+            if c.rowcount == 0:
+                return jsonify({"error": "Not found"}), 404
+            return jsonify({"status": "deleted"}), 200
+
+        data = body()
+        changes = {}
+        if 'title' in data:
+            title = data['title'].strip() if isinstance(data['title'], str) else ''
+            if not title or len(title) > TITLE_MAX_LENGTH:
+                return jsonify({"error": f"A title of at most {TITLE_MAX_LENGTH} characters is required"}), 400
+            changes['title'] = title
+        if 'kind' in data:
+            if data['kind'] is not None and data['kind'] not in TRY_KINDS:
+                return jsonify({"error": TRY_KIND_ERROR}), 400
+            changes['kind'] = data['kind']
+        if 'link' in data:
+            if not is_link(data['link']):
+                return jsonify({"error": "link must be a web address or null"}), 400
+            changes['link'] = data['link']
+        if 'done' in data:
+            if data['done'] is not None and not is_date(data['done']):
+                return jsonify({"error": "done must be a YYYY-MM-DD date or null"}), 400
+            changes['done'] = data['done']
+        if 'rating' in data:
+            if not is_rating(data['rating']):
+                return jsonify({"error": "rating must be 1, 2, 3 or null"}), 400
+            changes['rating'] = data['rating']
+        if 'note' in data:
+            if not isinstance(data['note'], str) or len(data['note']) > NOTE_MAX_LENGTH:
+                return jsonify({"error": f"note must be text of at most {NOTE_MAX_LENGTH} characters"}), 400
+            changes['note'] = data['note'].strip()
+
+        if not conn.execute("SELECT 1 FROM tries WHERE id = ?", (try_id,)).fetchone():
+            return jsonify({"error": "Not found"}), 404
+        for column, value in changes.items():
+            # column names come from the fixed set above, never from the request
+            conn.execute(f"UPDATE tries SET {column} = ? WHERE id = ?", (value, try_id))
+        row = conn.execute(f"SELECT {', '.join(TRY_COLUMNS)} FROM tries WHERE id = ?", (try_id,)).fetchone()
+        return jsonify(try_json(row)), 200
 
 # Runs on import so the tables exist under gunicorn and `flask run` too
 init_db()

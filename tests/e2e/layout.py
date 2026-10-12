@@ -45,6 +45,10 @@ def seed():
     for back in range(0, 60):
         if back % 4:
             api("PUT", f"/days/{day(back)}", {"rating": back % 3 + 1})
+    for i, title in enumerate(["Pottery class", "The night market by the old harbour that everyone keeps mentioning https://example.com/a/very/long/path", "Dal"]):
+        tid = api("POST", "/tries", {"title": title, "kind": ["hobby", "place", "recipe"][i], "created": day(5)})["id"]
+        if i == 2:
+            api("PATCH", f"/tries/{tid}", {"done": day(1), "rating": 3, "note": "Easy and good, worth making again with more chilli next time."})
     api("PUT", f"/days/{day(1)}", {"note": "A long note about the day that should wrap across several lines on a phone without pushing the page sideways."})
 
 
@@ -171,6 +175,20 @@ with sync_playwright() as p:
         if width == 320:
             page.screenshot(path="/shots/phone-320-editing.png", full_page=True)
         page.locator("#edit-toggle").tap()
+
+        page.locator(".masthead a[data-view=try]").tap()
+        page.wait_for_selector("#try-list .name")
+        check(f"{width}px to try: no sideways scroll", overflow() <= 0, str(overflow()))
+        check(f"{width}px to try: nothing off screen", offscreen() == [], str(offscreen()))
+        check(f"{width}px to try: touch targets at least 40px", small_targets() == [], str(small_targets()))
+        page.locator("#tried-list .try >> text=Change").tap()
+        page.locator("#edit-tries").tap()
+        check(f"{width}px to try, editing: no sideways scroll", overflow() <= 0, str(overflow()))
+        check(f"{width}px to try, editing: nothing off screen", offscreen() == [], str(offscreen()))
+        check(f"{width}px to try, editing: touch targets at least 40px", small_targets() == [], str(small_targets()))
+        if width == 320:
+            page.screenshot(path="/shots/phone-320-try-editing.png", full_page=True)
+        page.locator("#edit-tries").tap()
 
         page.locator(".masthead a[data-view=record]").tap()
         page.wait_for_selector("#entries .entry")

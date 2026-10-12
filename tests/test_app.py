@@ -157,10 +157,10 @@ def test_legacy_db_is_migrated(monkeypatch, tmp_path):
         {"id": 2, "name": "Mow lawn", "last_done": "2026-10-01", "kind": "task", "log": ["2026-10-01"]}]
 
     conn = sqlite3.connect(tmp_path / "data.db")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     tables.discard("sqlite_sequence")  # SQLite's own leftover from the old AUTOINCREMENT column
-    assert tables == {"habits", "habit_history", "tasks", "task_log", "days"}
+    assert tables == {"habits", "habit_history", "tasks", "task_log", "days", "tries"}
     conn.close()
 
     # An untouched copy of the old database is kept
@@ -428,3 +428,73 @@ def test_refuses_a_database_newer_than_the_code(monkeypatch, tmp_path):
     # Leave the module importable for the tests that follow
     os.remove(tmp_path / "data.db")
     load_app(monkeypatch, tmp_path)
+
+
+def test_things_to_try(client):
+    assert client.get('/tries').get_json() == []
+    a = client.post('/tries', json={"title": "  Pottery class  ", "kind": "hobby", "created": "2026-10-01"}).get_json()
+    assert a == {"id": a["id"], "title": "Pottery class", "kind": "hobby", "link": None, "created": "2026-10-01",
+                 "done": None, "rating": None, "note": ""}
+    # The same thing can be listed twice, and a kind is optional
+    assert client.post('/tries', json={"title": "Pottery class"}).get_json()["kind"] is None
+
+    for bad in ({"title": ""}, {"title": "   "}, {}, {"title": 5}, {"title": "x" * 301}, {"title": "X", "kind": "sport"},
+                {"title": "X", "created": "soon"}):
+        assert client.post('/tries', json=bad).status_code == 400, bad
+
+    url = f'/tries/{a["id"]}'
+    done = client.patch(url, json={"done": "2026-10-11"}).get_json()
+    assert done["done"] == "2026-10-11" and done["rating"] is None
+    assert client.patch(url, json={"rating": 3}).get_json()["done"] == "2026-10-11"
+    full = client.patch(url, json={"note": "  Messy, loved it.  ", "title": "Pottery taster", "kind": "experience"}).get_json()
+    assert full == {"id": a["id"], "title": "Pottery taster", "kind": "experience", "link": None, "created": "2026-10-01",
+                    "done": "2026-10-11", "rating": 3, "note": "Messy, loved it."}
+    # Un-doing keeps what was written about it
+    undone = client.patch(url, json={"done": None}).get_json()
+    assert undone["done"] is None and undone["rating"] == 3 and undone["note"] == "Messy, loved it."
+    assert client.patch(url, json={"kind": None, "rating": None}).get_json()["kind"] is None
+
+    for bad in ({"title": ""}, {"kind": "sport"}, {"done": "yesterday"}, {"rating": 4}, {"rating": True}, {"note": 5},
+                {"link": "javascript:alert(1)"}, {"link": "ftp://example.com"}):
+        assert client.patch(url, json=bad).status_code == 400, bad
+    # One bad field stops the whole update
+    assert client.patch(url, json={"title": "Changed", "rating": 9}).status_code == 400
+    assert client.get('/tries').get_json()[0]["title"] == "Pottery taster"
+
+    assert client.patch('/tries/999', json={"title": "X"}).status_code == 404
+    assert client.delete(url).status_code == 200
+    assert client.delete(url).status_code == 404
+    assert len(client.get('/tries').get_json()) == 1
+
+
+def test_pasting_a_link_to_try(client):
+    both = client.post('/tries', json={"title": "Ramen place https://example.com/ramen?x=1 near the station"}).get_json()
+    assert both["title"] == "Ramen place near the station"
+    assert both["link"] == "https://example.com/ramen?x=1"
+    bare = client.post('/tries', json={"title": "https://www.example.com/recipes/dal/"}).get_json()
+    assert bare["title"] == "example.com/recipes/dal" and bare["link"] == "https://www.example.com/recipes/dal/"
+    # Only web links are ever stored as links
+    odd = client.post('/tries', json={"title": "javascript:alert(1)"}).get_json()
+    assert odd["link"] is None and odd["title"] == "javascript:alert(1)"
+    assert client.patch(f'/tries/{bare["id"]}', json={"link": None}).get_json()["link"] is None
+    assert client.patch(f'/tries/{bare["id"]}', json={"link": "http://example.org/a"}).get_json()["link"] == "http://example.org/a"
+
+
+def test_v4_db_is_migrated(monkeypatch, tmp_path):
+    module = load_app(monkeypatch, tmp_path)
+    client = module.app.test_client()
+    client.post('/habits', json={"name": "Run", "area": "body"})
+    client.post('/tasks', json={"name": "Mum", "kind": "person"})
+    # Turn the fresh database back into a version 4 one
+    conn = sqlite3.connect(tmp_path / "data.db")
+    conn.execute("DROP TABLE tries")
+    conn.execute("PRAGMA user_version = 4")
+    conn.commit()
+    conn.close()
+
+    client = load_app(monkeypatch, tmp_path).app.test_client()
+    assert client.get('/tries').get_json() == []
+    assert client.post('/tries', json={"title": "Night market"}).status_code == 201
+    assert [h["area"] for h in client.get('/habits').get_json()] == ["body"]
+    assert [t["kind"] for t in client.get('/tasks').get_json()] == ["person"]
+    assert (tmp_path / "backups" / "data-pre-migration-v5.db").exists()
