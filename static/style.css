@@ -317,6 +317,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
 .try-editor .choice-row { margin-top: 6px; gap: 0 22px; }
 .try + .actions, .try-editor + .actions { padding-left: 0; }
 
+/* Sections that can be reordered. The move buttons live in each section's heading and show in edit mode. */
+.moves { display: none; gap: 16px; }
+.editing .moves { display: inline-flex; }
+.section-head .head-tools { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 4px 20px; }
+
 /* Record */
 .periods, .area-choice { display: flex; gap: 0; border: 1px solid var(--ink); }
 .periods { align-self: flex-end; }
@@ -326,6 +331,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
 /* Edit mode: which part of life a habit belongs to */
 .actions.area-row { align-items: center; gap: 14px; }
 .subtitle { margin: 12px 0 0; color: var(--muted); font-style: italic; }
+.record-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 20px; }
 
 .figures { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 34px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--rule); }
 .figure { padding: 16px 16px 18px 0; }
@@ -404,6 +410,66 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
     .actions { flex-wrap: wrap; gap: 4px 22px; }
     .task { grid-template-columns: 1fr auto; row-gap: 10px; }
     .task .box-button { grid-column: 1 / -1; justify-self: start; }
+}
+
+/* Wide screens: the Today page is laid out to be taken in at a glance, without scrolling.
+   The date sits in a column of its own and the sections flow into columns beside it, in their
+   chosen order. script.js adds .fit-1, then .fit-2, only when the page would still overflow. */
+@media (min-width: 1250px) {
+    .page { max-width: 1560px; padding-bottom: 28px; }
+    #view-record, #view-try { max-width: 760px; margin-left: auto; margin-right: auto; }
+
+    #view-today:not([hidden]) { display: grid; grid-template-columns: 290px minmax(0, 1fr); column-gap: 56px; align-items: start; margin-top: 40px; }
+    .today-head .headline { display: block; margin-top: 0; }
+    .today-head h1 { font-size: 46px; }
+    .today-head .tally { text-align: left; margin-top: 22px; }
+    .today-head .tally .count { font-size: 64px; }
+    .today-head .tally .total { font-size: 26px; }
+    .today-head .daynav { margin-top: 18px; }
+
+    .blocks#today-blocks { columns: 2; column-gap: 56px; column-rule: 1px solid var(--rule); }
+    #today-blocks .block { break-inside: avoid; padding-bottom: 36px; }
+    #today-blocks .section-head { margin-top: 0; }
+    #today-blocks .habit { padding: 13px 0; grid-template-columns: 26px 1fr auto 40px; column-gap: 12px; }
+    #today-blocks .habit .name { font-size: 24px; }
+    #today-blocks .tick { width: 40px; height: 40px; }
+    #today-blocks .actions { padding-left: 38px; }
+    #today-blocks .task + .actions { padding-left: 0; }
+    #today-blocks .task { padding: 12px 0; column-gap: 14px; }
+
+    /* First step down: tighter rows and headings */
+    .fit-1 #today-blocks .block { padding-bottom: 22px; }
+    .fit-1 #today-blocks .section-head { padding-bottom: 7px; }
+    .fit-1 #today-blocks .section-head h2 { font-size: 22px; }
+    .fit-1 #today-blocks .habit { padding: 8px 0; }
+    .fit-1 #today-blocks .habit .name { font-size: 22px; }
+    .fit-1 #today-blocks .habit .label { margin-top: 2px; }
+    .fit-1 #today-blocks .tick { width: 34px; height: 34px; }
+    .fit-1 #today-blocks .tick svg { width: 18px; height: 18px; }
+    .fit-1 #today-blocks .task { padding: 8px 0; }
+    .fit-1 #today-blocks .task .name { font-size: 20px; }
+    .fit-1 #today-blocks .task .since b { font-size: 24px; }
+    .fit-1 #today-blocks .box-button { padding: 6px 10px; }
+    .fit-1 #today-blocks .add { margin-top: 8px; }
+    .fit-1 #today-blocks .add input { padding: 5px 0; }
+    .fit-1 #today-blocks .day-entry { margin-top: 12px; }
+    .fit-1 #today-blocks .rating button { padding: 8px 14px; }
+    .fit-1 #today-blocks #day-note { margin-top: 10px; padding: 5px 0; }
+
+    /* Second step: captions, week dots and the add boxes give way (the add boxes return in edit mode) */
+    .fit-2 #today-blocks .block { padding-bottom: 16px; }
+    .fit-2 #today-blocks .habit { padding: 6px 0; grid-template-columns: 1fr 30px; }
+    .fit-2 #today-blocks .habit .index, .fit-2 #today-blocks .habit .week, .fit-2 #today-blocks .habit .label { display: none; }
+    .fit-2 #today-blocks .habit .name { font-size: 20px; }
+    .fit-2 #today-blocks .tick { width: 30px; height: 30px; }
+    .fit-2 #today-blocks .actions { padding-left: 0; }
+    .fit-2 #today-blocks .task { padding: 6px 0; }
+    .fit-2 #today-blocks .task .name { font-size: 18px; }
+    .fit-2 #today-blocks .task .since b { font-size: 20px; }
+    .fit-2 #today-blocks .add { display: none; }
+    .editing .fit-2 #today-blocks .add { display: flex; }
+    .fit-2 .today-head h1 { font-size: 40px; }
+    .fit-2 .today-head .tally .count { font-size: 48px; }
 }
 
 /* Fingers need bigger targets than a mouse pointer does */

@@ -50,11 +50,14 @@ Rules that follow from this:
 | Body, notes, inputs | Fraunces | 18px | Placeholders are italic and muted. |
 | Labels, buttons, captions, chart text | IBM Plex Mono 500 | 11px (9 to 10px inside charts) | Uppercase, letter-spaced `0.12em`, muted unless it is a control. |
 
-Do not add sizes between these. Inputs must stay at 16px or more or phones zoom the page on focus.
+Do not add sizes between these, except in the two density steps described under Layout. Inputs must stay at 16px or more or phones zoom the page on focus.
 
 ## Layout
 
-- One column, 760px at most, centred. Sections are separated by space (64px above a section heading) and a rule, not by boxes.
+- Record, To try and every page on a narrow screen: one column, 760px at most, centred. Sections are separated by space (64px above a section heading) and a rule, not by boxes.
+- **Today on a wide screen (1250px and up) must fit in the window without scrolling.** The date, count and day buttons sit in a narrow column on the left; the sections flow into two columns beside it, in the owner's chosen order, with a hairline between the columns. This is still the ledger: no boxes, just columns and rules.
+- When Today would still run past the bottom of the window, `fitToday()` steps the density down and stops at the first step that fits. `.fit-1` tightens rows and headings. `.fit-2` also hides the habit captions, row numbers and week dots, and hides the add boxes until an Edit button is pressed. These two steps are the only place type goes below the scale above; names never go under 18px and ticks never under 30px. Anything added to Today needs a rule in each step, and `tests/e2e/fit.py` checks the common laptop and desktop sizes.
+- Today and Record are made of `.block` sections that the owner can reorder (Section ↑ / ↓ in each heading during edit mode; the order is kept per device). A new section must be a `.block` with a `data-section` name and a `.section-head`, so it can be moved like the rest. Never assume a section's position.
 - Rules: 1px ink opens a section or frames a control; 1px `--rule` separates rows. Nothing else draws a line.
 - Corners are square. Controls are outlined in 1px ink.
 - Lists are rows between hairlines with the name on the left and the action or figure on the right.
@@ -98,6 +101,7 @@ Use these classes before inventing a new control.
 
 ## Phones
 
+- Phones scroll down; fitting on one screen applies to wide screens only.
 - Must work from 320px wide with no sideways scrolling. Only a calendar may scroll sideways, inside its own strip.
 - Anything tappable is at least 40px tall on a phone (the `pointer: coarse` / `max-width: 560px` block).
 - The index numbers and week dots on habit rows are hidden on phones; rows become name plus tick.

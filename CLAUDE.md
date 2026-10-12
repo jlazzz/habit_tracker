@@ -40,11 +40,11 @@ pytest
 `tests/test_app.py` covers the API, the schema migrations, and backups.
 
 ```bash
-tests/e2e/run.sh             # browser checks, all four scripts
+tests/e2e/run.sh             # browser checks, all five scripts
 tests/e2e/run.sh layout.py   # just one
 ```
 
-The browser checks run Playwright in Docker against a throwaway instance on `127.0.0.1:5001`, so they need Docker but nothing installed on the host, and never touch the live container or its data. The first run downloads a browser image of about 2 GB. `core.py` covers Today, Record and the statistics (seeded history with hand-worked expected numbers); `day.py` covers ratings, notes, task undo, reordering and removing habits, areas and people; `try.py` covers the To try page; `layout.py` covers colour, the theme toggle and phone widths. The clock is faked to 22:30 on 11 Oct 2026 in Toronto, a time when the UTC date is already the next day.
+The browser checks run Playwright in Docker against a throwaway instance on `127.0.0.1:5001`, so they need Docker but nothing installed on the host, and never touch the live container or its data. The first run downloads a browser image of about 2 GB. `core.py` covers Today, Record and the statistics (seeded history with hand-worked expected numbers); `day.py` covers ratings, notes, task undo, reordering and removing habits, areas and people; `try.py` covers the To try page; `layout.py` covers colour, the theme toggle and phone widths; `fit.py` covers Today fitting on common desktop and laptop sizes and the reordering of sections. The clock is faked to 22:30 on 11 Oct 2026 in Toronto, a time when the UTC date is already the next day.
 
 ## Layout
 
@@ -62,6 +62,9 @@ The browser checks run Playwright in Docker against a throwaway instance on `127
 
 - The masthead has a light/dark toggle. With no saved choice the page follows the device; the toggle pins one on that device (`localStorage`, applied by a small inline script in `<head>` before first paint).
 - Phone layout is the `max-width: 560px` block in the stylesheet, plus larger touch targets for coarse pointers. It was checked at 320, 360, 390 and 430 px wide.
+
+- On screens 1250px and wider, Today is laid out to fit in the window without scrolling: the date in a left column, the sections in two columns, and `fitToday()` in `script.js` stepping the density down (`.fit-1`, `.fit-2`) only if it still overflows. Narrower screens keep the single scrolling column.
+- The sections of Today and Record are `.block` elements that can be reordered in edit mode (Record has an "Arrange sections" button for this). The order is saved per device in `localStorage` as `todayOrder` / `recordOrder` and applied by `applyBlockOrder()`.
 
 ## Design
 

@@ -647,6 +647,7 @@ async function flushNote() {
 }
 
 function noteChanged() {
+    fitToday();
     fitNote();
     clearTimeout(pendingNote.timer);
     pendingNote.date = localDateString(state.day);
@@ -1351,7 +1352,79 @@ function render() {
     if (view === 'today') renderToday();
     else if (view === 'try') renderTry();
     else renderRecord();
+    fitToday();
 }
+
+// ---------- fitting Today on one screen ----------
+// On wide screens the stylesheet lays Today out in columns. If it still runs past the bottom of
+// the window, step the density down (.fit-1, then .fit-2) and stop at the first step that fits.
+
+const wideScreen = window.matchMedia('(min-width: 1250px)');
+
+function fitToday() {
+    const view = document.getElementById('view-today');
+    view.classList.remove('fit-1', 'fit-2');
+    if (!wideScreen.matches || view.hidden) return;
+    for (const step of ['fit-1', 'fit-2']) {
+        if (document.documentElement.scrollHeight <= window.innerHeight) break;
+        view.classList.add(step);
+    }
+    fitNote();
+}
+
+// ---------- reordering sections ----------
+// Today and Record are made of .block sections. In edit mode each heading gets Section up / down
+// buttons; the order is remembered on this device.
+
+const BLOCK_ORDERS = { 'today-blocks': 'todayOrder', 'record-blocks': 'recordOrder' };
+
+function applyBlockOrder(containerId) {
+    const container = document.getElementById(containerId);
+    const saved = loadSetting(BLOCK_ORDERS[containerId], []);
+    const blocks = [...container.children];
+    // Sections not in the saved order (new ones) keep their place after the known ones
+    const rank = (block) => {
+        const index = saved.indexOf(block.dataset.section);
+        return index === -1 ? saved.length + blocks.indexOf(block) : index;
+    };
+    [...blocks].sort((a, b) => rank(a) - rank(b)).forEach(block => container.appendChild(block));
+    [...container.children].forEach((block, i, all) => {
+        block.querySelector('.moves [data-move="-1"]').disabled = i === 0;
+        block.querySelector('.moves [data-move="1"]').disabled = i === all.length - 1;
+    });
+}
+
+function moveBlock(containerId, block, direction) {
+    const container = document.getElementById(containerId);
+    const order = [...container.children].map(b => b.dataset.section);
+    const from = order.indexOf(block.dataset.section);
+    const to = from + direction;
+    if (to < 0 || to >= order.length) return;
+    [order[from], order[to]] = [order[to], order[from]];
+    saveSetting(BLOCK_ORDERS[containerId], order);
+    applyBlockOrder(containerId);
+    fitToday();
+}
+
+Object.keys(BLOCK_ORDERS).forEach(containerId => {
+    [...document.getElementById(containerId).children].forEach(block => {
+        const head = block.querySelector('.section-head');
+        const title = head.querySelector('h2').textContent;
+        const moves = el('span', 'moves');
+        [[-1, 'Section ↑', 'up'], [1, 'Section ↓', 'down']].forEach(([direction, label, word]) => {
+            const button = textButton(label, 'text-button', () => moveBlock(containerId, block, direction));
+            button.dataset.move = String(direction);
+            button.setAttribute('aria-label', `Move the ${title} section ${word}`);
+            moves.appendChild(button);
+        });
+        // Keep the move buttons and whatever was already on the right of the heading together
+        const tools = el('div', 'head-tools');
+        tools.appendChild(moves);
+        if (head.children[1]) tools.appendChild(head.children[1]);
+        head.appendChild(tools);
+    });
+    applyBlockOrder(containerId);
+});
 
 document.getElementById('habit-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1412,6 +1485,7 @@ document.querySelectorAll('.edit-toggle').forEach(toggle => {
             button.setAttribute('aria-pressed', String(editing));
             button.textContent = editing ? 'Done editing' : button.dataset.label;
         });
+        fitToday();
     });
 });
 
@@ -1472,6 +1546,7 @@ window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
         if (currentView() === 'record') render();
+        else fitToday();
     }, 150);
 });
 
