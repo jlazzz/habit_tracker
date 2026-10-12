@@ -66,7 +66,8 @@ Use these classes before inventing a new control.
 - `.label` — the small uppercase mono caption.
 - `.text-button` — a plain uppercase text action (Add, Rename, Previous day). `.text-button.danger` for Delete.
 - `.box-button` — an outlined action that needs more weight (Done today, Undo).
-- Segmented control — a row of joined outlined buttons with the chosen one filled blue (`.periods`, `.rating`). Use for a choice among two to five options.
+- Segmented control — a row of joined outlined buttons with the chosen one filled blue (`.periods`, `.rating`, `.area-choice`). Use for a choice among two to five options. Where "none" is allowed, pressing the chosen one again clears it; do not add a "None" segment. Do not use a `<select>`: it cannot be styled to match and zooms the page on phones.
+- `.weekday` rows inside `.weekdays` — label, track, percentage. Use for any short list of shares (weekdays, areas); add `.wide` for longer labels.
 - `.section-head` — italic blue heading on an ink rule, with an optional control or label on the right.
 - `.rows` — a list separated by hairlines. `.actions` under a row holds its edit-mode buttons.
 - `.add` — an underlined text input with a text button, for adding to a list.
@@ -83,6 +84,7 @@ Use these classes before inventing a new control.
 - **Errors appear in the banner at the top** using the server's own message. Never fail silently.
 - **Remember view choices on the device** (period, sort, theme) with `saveSetting`.
 - **Empty states** are one italic muted sentence saying what to do.
+- **Say what the numbers mean.** Where a chart exists to answer a question ("what am I neglecting?"), put the answer under it as one italic sentence, as the area breakdown does.
 
 ## Charts
 

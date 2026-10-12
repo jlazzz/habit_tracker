@@ -218,7 +218,7 @@ with sync_playwright() as p:
     page.screenshot(path="/shots/record-30-desktop.png", full_page=True)
 
     # weekday: Run's pattern lands on one weekday (1 day ago = Saturday)
-    wd = {w.locator(".label").inner_text().lower(): w.get_attribute("data-tip") for w in page.locator(".weekday").all()}
+    wd = {w.locator(".label").inner_text().lower(): w.get_attribute("data-tip") for w in page.locator("#weekdays .weekday").all()}
     check("weekday breakdown has 7 rows", list(wd) == ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], str(list(wd)))
     check("best weekday is Saturday", figures()[3][1] == "Sat", str(figures()[3]))
 

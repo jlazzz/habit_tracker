@@ -47,7 +47,7 @@ with sync_playwright() as p:
     page = context.new_page()
     errors, alerts = [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" and "409" not in m.text else None)
     page.on("dialog", lambda d: (alerts.append(d.message), d.dismiss()))
     page.clock.install(time=NOW)
     page.goto(BASE)
@@ -184,6 +184,95 @@ with sync_playwright() as p:
     check("leaving edit mode restores both labels", top.inner_text().lower() == "edit habits" and page.inner_text("#edit-toggle").lower() == "edit tasks"
           and not page.locator("#habit-list button.danger").first.is_visible())
 
+    # ---------- areas ----------
+    caption = lambda i: page.locator("#habit-list .habit .label").nth(i).inner_text().lower()
+    check("no area in the caption at first", caption(0) == "streak 0 days · best 0", caption(0))
+    check("area control hidden until editing", not page.locator(".area-choice").first.is_visible())
+    page.click("#edit-habits")
+    rows = page.locator("#habit-list li")
+
+    def set_area(i, label):
+        rows.nth(i).locator(".area-choice button", has_text=label).click()
+        page.wait_for_timeout(250)
+
+    check("four areas offered", [b.inner_text().lower() for b in rows.nth(0).locator(".area-choice button").all()] == ["body", "mind", "people", "learning"])
+    set_area(0, "Body")
+    check("area saved and shown as chosen", api("GET", "/habits")[0]["area"] == "body"
+          and rows.nth(0).locator(".area-choice button[aria-checked=true]").inner_text().lower() == "body")
+    check("caption names the area", caption(0) == "body · streak 0 days · best 0", caption(0))
+    set_area(0, "Body")
+    check("pressing the chosen area again clears it", api("GET", "/habits")[0]["area"] is None and caption(0) == "streak 0 days · best 0")
+    set_area(0, "Body")
+    set_area(1, "Mind")
+    set_area(2, "Learning")
+    set_area(2, "Body")
+    check("areas per habit", [(h["name"], h["area"]) for h in api("GET", "/habits")] == [("Stretch", "body"), ("Run", "mind"), ("Read", "body"), ("Newest", None)],
+          str([(h["name"], h["area"]) for h in api("GET", "/habits")]))
+    check("order and names untouched by setting areas", order() == ["Stretch", "Run", "Read", "Newest"])
+    page.click("#edit-habits")
+    check("area control hidden again", not page.locator(".area-choice").first.is_visible())
+
+    # ---------- people ----------
+    people = page.locator("#people-list .task")
+    check("people list starts with a hint", "stay close" in page.inner_text("#people-list").lower())
+    for name in ("Mum", "Sam", "<b>Dad</b>"):
+        page.fill("#person-input", name)
+        page.click("text=Add person")
+        page.wait_for_function("n => [...document.querySelectorAll('#people-list .name')].some(e => e.textContent === n)", arg=name)
+    ids = {t["name"]: t["id"] for t in api("GET", "/tasks") if t["kind"] == "person"}
+    check("people are saved as people, not tasks", set(ids) == {"Mum", "Sam", "<b>Dad</b>"} and page.locator("#task-list .task").count() == 1)
+    api("PATCH", f"/tasks/{ids['Mum']}", {"last_done": day(20)})
+    api("PATCH", f"/tasks/{ids['Sam']}", {"last_done": day(3)})
+    page.reload()
+    page.wait_for_selector("#people-list .task")
+
+    def people_rows():
+        return [(r.locator(".name").inner_text(), " ".join(e.inner_text().lower() for e in r.locator(".since > *").all())) for r in people.all()]
+    check("longest-ago first, never at the top", people_rows() == [("<b>Dad</b>", "never"), ("Mum", "20 days ago"), ("Sam", "3 days ago")], str(people_rows()))
+    check("names are literal text", page.locator("#people-list b b, #people-list .name b").count() == 0)
+    people.nth(1).locator("button").click()
+    page.wait_for_function("document.querySelectorAll('#people-list .name')[2].textContent === 'Mum'")
+    check("in touch today moves them to the bottom", people_rows() == [("<b>Dad</b>", "never"), ("Sam", "3 days ago"), ("Mum", "today")], str(people_rows()))
+    mum = [t for t in api("GET", "/tasks") if t["name"] == "Mum"][0]
+    check("logged on the local date", mum["last_done"] == day(0) and mum["log"] == [day(20), day(0)], str(mum))
+    check("button becomes Undo", people.nth(2).locator("button").inner_text().lower() == "undo" and people.nth(0).locator("button").inner_text().lower() == "in touch today")
+    people.nth(2).locator("button").click()
+    page.wait_for_function("document.querySelectorAll('#people-list .name')[1].textContent === 'Mum'")
+    check("undo puts them back", people_rows() == [("<b>Dad</b>", "never"), ("Mum", "20 days ago"), ("Sam", "3 days ago")], str(people_rows()))
+
+    page.fill("#person-input", "Mum")
+    page.click("text=Add person")
+    page.wait_for_selector("#error:not([hidden])")
+    check("duplicate person is refused with a clear message", page.inner_text("#error") == "Person already exists", page.inner_text("#error"))
+    page.fill("#task-input", "Mum")
+    page.click("text=Add task")
+    page.wait_for_function("document.querySelectorAll('#task-list .task').length === 2")
+    check("the same name can be a task as well", page.locator("#people-list .task").count() == 3 and page.is_hidden("#error"))
+
+    check("people actions hidden until editing", not page.locator("#people-list .actions").first.is_visible())
+    page.click("#edit-people")
+    check("Edit people turns editing on everywhere", page.locator("#people-list .actions").first.is_visible() and page.inner_text("#edit-habits").lower() == "done editing")
+    page.locator("#people-list li").nth(2).locator("text=Rename").click()
+    page.keyboard.type("Samuel")
+    page.keyboard.press("Enter")
+    page.wait_for_function("[...document.querySelectorAll('#people-list .name')].some(e => e.textContent === 'Samuel')")
+    gone = page.locator("#people-list li").nth(0).locator("button.danger")
+    gone.click()
+    gone.click()
+    page.wait_for_function("document.querySelectorAll('#people-list .task').length === 2")
+    page.click("#edit-people")
+    left = [(t["name"], t["kind"], t["last_done"]) for t in api("GET", "/tasks") if t["kind"] == "person"]
+    check("rename and delete work for people", left == [("Mum", "person", day(20)), ("Samuel", "person", day(3))], str(left))
+    api("PATCH", f"/tasks/{ids['Sam']}", {"last_done": day(13)})
+    api("PATCH", f"/tasks/{ids['Sam']}", {"last_done": day(3)})
+
+    # history for the area figures: Stretch (body) every day, Read (body) never, Run (mind) 6 of the last 30
+    by_name = {h["name"]: h["id"] for h in api("GET", "/habits")}
+    for back in range(30):
+        api("PUT", f"/habits/{by_name['Stretch']}/history/{day(back)}", {"done": True})
+    for back in range(0, 30, 5):
+        api("PUT", f"/habits/{by_name['Run']}/history/{day(back)}", {"done": True})
+
     # ---------- Record: ratings over time ----------
     # today okay (set above), yesterday note only; then a known pattern over the last 30 days
     pattern = {2: 3, 3: 3, 4: 1, 5: 2, 6: 3, 8: 1, 12: 3, 20: 2, 29: 1}
@@ -218,6 +307,19 @@ with sync_playwright() as p:
     check("note text is shown literally with line breaks", notes[1][1:] == ["Argument at work.", "Went to bed early."] and notes[0][1] == "Yesterday was better", str(notes))
     check("no markup injected from notes", page.locator("#notes b, #notes img").count() == 0)
     page.screenshot(path="/shots/ratings-30.png", full_page=True)
+
+    # ---------- Record: areas and people (still on 30 days) ----------
+    areas = [(" ".join(r.inner_text().lower().split()), r.get_attribute("data-tip")) for r in page.locator("#areas .weekday").all()]
+    check("area rows and rates", [a[0] for a in areas] == ["body 50%", "mind 20%", "people —", "learning —", "no area 0%"], str([a[0] for a in areas]))
+    check("area tooltips carry the counts", areas[0][1] == "Body · 30 of 60 · 2 habits" and areas[1][1] == "Mind · 6 of 30 · 1 habit" and areas[2][1] == "People · no habits", str([a[1] for a in areas]))
+    widths = [page.evaluate("i => document.querySelectorAll('#areas .track div')[i].getBoundingClientRect().width / document.querySelectorAll('#areas .track')[i].getBoundingClientRect().width", i) for i in range(5)]
+    check("bar lengths match the rates", abs(widths[0] - 0.5) < 0.01 and abs(widths[1] - 0.2) < 0.01 and widths[2] == 0 and widths[4] == 0, str(widths))
+    check("the note says what is neglected", page.inner_text("#area-note") == "Nothing is tracked for People or Learning. Mind is getting the least attention.", page.inner_text("#area-note"))
+    plogs = [[x for x in l.inner_text().split("\n") if x.strip()] for l in page.locator("#people-logs .log").all()]
+    check("people log on the record page", [(l[0], l[1].lower()) for l in plogs] == [("Mum", "in touch 1 time"), ("Samuel", "in touch 2 times")]
+          and plogs[0][2] == "Last on Mon 21 Sep, 20 days ago" and plogs[1][2] == "Last on Thu 8 Oct, 3 days ago · about every 10 days", str(plogs))
+    tlogs = [l.locator(".name").inner_text() for l in page.locator("#logs .log").all()]
+    check("tasks and people stay in separate logs", tlogs == ["Water mom's plants", "Mum"], str(tlogs))
 
     page.click("#periods >> text=7D")
     # 7d = today..6 ago: good 2,3,6 ; okay today,5 ; bad 4 ; unrated 1

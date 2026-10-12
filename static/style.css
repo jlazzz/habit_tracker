@@ -300,10 +300,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
 .task + .actions { padding-left: 0; }
 
 /* Record */
-.periods { display: flex; gap: 0; border: 1px solid var(--ink); align-self: flex-end; }
-.periods button { padding: 9px 12px; border-right: 1px solid var(--ink); }
-.periods button:last-child { border-right: 0; }
-.periods button[aria-pressed="true"] { background: var(--primary); color: var(--paper); }
+.periods, .area-choice { display: flex; gap: 0; border: 1px solid var(--ink); }
+.periods { align-self: flex-end; }
+.periods button, .area-choice button { padding: 9px 12px; border-right: 1px solid var(--ink); }
+.periods button:last-child, .area-choice button:last-child { border-right: 0; }
+.periods button[aria-pressed="true"], .area-choice button[aria-checked="true"] { background: var(--primary); color: var(--paper); }
+/* Edit mode: which part of life a habit belongs to */
+.actions.area-row { align-items: center; gap: 14px; }
 .subtitle { margin: 12px 0 0; color: var(--muted); font-style: italic; }
 
 .figures { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 34px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--rule); }
@@ -324,6 +327,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
 .weekday { display: grid; grid-template-columns: 44px 1fr 48px; align-items: center; column-gap: 12px; }
 .weekday .track, .entry .track { height: 7px; background: var(--faint); }
 .weekday .track div, .entry .track div { height: 100%; background: var(--primary); }
+.weekdays.wide .weekday { grid-template-columns: 84px 1fr 48px; }
 .weekday .pct { font-family: var(--mono); font-size: 12px; text-align: right; }
 
 .sorts { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; }
@@ -390,7 +394,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
     .rating button { padding-top: 14px; padding-bottom: 14px; }
     .sorts button { padding: 13px 0; }
     .sorts { gap: 0 18px; }
-    .periods button { padding: 14px 13px; }
+    .periods button, .area-choice button { padding: 14px 13px; }
     .box-button { padding: 14px 14px; }
     .daynav { margin-top: 10px; }
     .actions { padding-bottom: 6px; }

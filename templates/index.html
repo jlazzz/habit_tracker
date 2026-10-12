@@ -62,6 +62,16 @@
             </div>
 
             <div class="section-head">
+                <h2>People</h2>
+                <button type="button" class="text-button edit-toggle" id="edit-people" data-label="Edit people" aria-pressed="false">Edit people</button>
+            </div>
+            <ul id="people-list" class="rows"></ul>
+            <form id="person-form" class="add">
+                <input type="text" id="person-input" placeholder="Someone to stay close to&hellip;" aria-label="New person" required>
+                <button type="submit" class="text-button">Add person</button>
+            </form>
+
+            <div class="section-head">
                 <h2>Days since</h2>
                 <button type="button" class="text-button edit-toggle" id="edit-toggle" data-label="Edit tasks" aria-pressed="false">Edit tasks</button>
             </div>
@@ -111,6 +121,13 @@
             <div class="weekdays" id="weekdays"></div>
 
             <div class="section-head">
+                <h2>By area</h2>
+                <span class="label">Share of habits done</span>
+            </div>
+            <div class="weekdays wide" id="areas"></div>
+            <p class="subtitle" id="area-note"></p>
+
+            <div class="section-head">
                 <h2>Habits</h2>
                 <div class="sorts" id="sorts" role="group" aria-label="Sort habits by">
                     <button type="button" data-sort="rate">Rate</button>
@@ -127,6 +144,12 @@
                 <span class="label">Every time it was done</span>
             </div>
             <div id="logs"></div>
+
+            <div class="section-head">
+                <h2>People</h2>
+                <span class="label">Every time you were in touch</span>
+            </div>
+            <div id="people-logs"></div>
         </main>
     </div>
 

@@ -53,7 +53,7 @@ def test_habit_lifecycle(client):
     assert res.status_code == 201
     habit = res.get_json()
     assert habit["name"] == "Read"
-    assert habit["created"] == "2026-10-01" and habit["done"] == []
+    assert habit["created"] == "2026-10-01" and habit["done"] == [] and habit["area"] is None
     assert client.post('/habits', json={"name": "Other", "created": "soon"}).status_code == 400
 
     assert client.post('/habits', json={"name": "Read"}).status_code == 409
@@ -65,7 +65,7 @@ def test_habit_lifecycle(client):
     assert client.put(url, json={"done": True}).status_code == 200
     assert client.put(url, json={"done": True}).status_code == 200  # idempotent
     assert client.get('/habits').get_json() == [
-        {"id": habit["id"], "name": "Read", "created": "2026-10-01", "done": ["2026-10-10"]}]
+        {"id": habit["id"], "name": "Read", "created": "2026-10-01", "area": None, "done": ["2026-10-10"]}]
     assert client.put(url, json={"done": False}).status_code == 200
     assert client.get('/habits').get_json()[0]["done"] == []
 
@@ -109,7 +109,7 @@ def test_task_lifecycle(client):
     res = client.post('/tasks', json={"name": "Water mom's plants"})
     assert res.status_code == 201
     task = res.get_json()
-    assert task == {"id": task["id"], "name": "Water mom's plants", "last_done": None, "log": []}
+    assert task == {"id": task["id"], "name": "Water mom's plants", "last_done": None, "kind": "task", "log": []}
     assert client.post('/tasks', json={"name": "Water mom's plants"}).status_code == 409
     assert client.post('/tasks', json={"name": ""}).status_code == 400
 
@@ -117,7 +117,7 @@ def test_task_lifecycle(client):
     assert client.patch(url, json={"last_done": "2026-10-11"}).get_json()["last_done"] == "2026-10-11"
     assert client.patch(url, json={"last_done": "yesterday"}).status_code == 400
     assert client.patch(url, json={"name": "Water plants"}).get_json() == {
-        "id": task["id"], "name": "Water plants", "last_done": "2026-10-11", "log": ["2026-10-11"]}
+        "id": task["id"], "name": "Water plants", "last_done": "2026-10-11", "kind": "task", "log": ["2026-10-11"]}
     # Every day it was done is kept, not just the latest; clearing last_done keeps the log
     client.patch(url, json={"last_done": "2026-10-13"})
     client.patch(url, json={"last_done": "2026-10-13"})
@@ -140,7 +140,7 @@ def test_task_patch_is_all_or_nothing(client):
     # Duplicate name: the valid date in the same request must not be applied
     assert client.patch(f'/tasks/{a}', json={"name": "B", "last_done": "2026-10-11"}).status_code == 409
 
-    assert client.get('/tasks').get_json()[0] == {"id": a, "name": "A", "last_done": None, "log": []}
+    assert client.get('/tasks').get_json()[0] == {"id": a, "name": "A", "last_done": None, "kind": "task", "log": []}
 
 
 def test_legacy_db_is_migrated(monkeypatch, tmp_path):
@@ -150,14 +150,14 @@ def test_legacy_db_is_migrated(monkeypatch, tmp_path):
     # Ids and names survive; only status=1 rows of habits that still exist are kept
     # A habit's start date is its first check-off, and the task's last date seeds its log
     assert client.get('/habits').get_json() == [
-        {"id": 3, "name": "Read", "created": "2026-10-08", "done": ["2026-10-08", "2026-10-10"]},
-        {"id": 7, "name": "Run", "created": "2026-10-10", "done": ["2026-10-10"]},
+        {"id": 3, "name": "Read", "created": "2026-10-08", "area": None, "done": ["2026-10-08", "2026-10-10"]},
+        {"id": 7, "name": "Run", "created": "2026-10-10", "area": None, "done": ["2026-10-10"]},
     ]
     assert client.get('/tasks').get_json() == [
-        {"id": 2, "name": "Mow lawn", "last_done": "2026-10-01", "log": ["2026-10-01"]}]
+        {"id": 2, "name": "Mow lawn", "last_done": "2026-10-01", "kind": "task", "log": ["2026-10-01"]}]
 
     conn = sqlite3.connect(tmp_path / "data.db")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     tables.discard("sqlite_sequence")  # SQLite's own leftover from the old AUTOINCREMENT column
     assert tables == {"habits", "habit_history", "tasks", "task_log", "days"}
@@ -201,7 +201,7 @@ def test_v1_db_is_migrated(monkeypatch, tmp_path):
     client = module.app.test_client()
 
     habits = client.get('/habits').get_json()
-    assert habits[0] == {"id": 1, "name": "Read", "created": "2026-09-20", "done": ["2026-09-20", "2026-10-02"]}
+    assert habits[0] == {"id": 1, "name": "Read", "created": "2026-09-20", "area": None, "done": ["2026-09-20", "2026-10-02"]}
     assert habits[1]["created"] is not None and module.is_date(habits[1]["created"])
     assert [t["log"] for t in client.get('/tasks').get_json()] == [["2026-10-01"], []]
     assert (tmp_path / "backups" / "data-pre-migration-v2.db").exists()
@@ -259,13 +259,13 @@ def test_undoing_a_task(client):
 
     # Undoing the latest falls back to the time before
     undone = client.delete(f'/tasks/{task_id}/log/2026-10-11').get_json()
-    assert undone == {"id": task_id, "name": "Mow lawn", "last_done": "2026-10-01", "log": ["2026-10-01"]}
+    assert undone == {"id": task_id, "name": "Mow lawn", "last_done": "2026-10-01", "kind": "task", "log": ["2026-10-01"]}
     assert client.get('/tasks').get_json()[0]["last_done"] == "2026-10-01"
 
     # Undoing a day that was never logged changes nothing; undoing the only one leaves "never"
     assert client.delete(f'/tasks/{task_id}/log/2026-10-05').get_json()["last_done"] == "2026-10-01"
     assert client.delete(f'/tasks/{task_id}/log/2026-10-01').get_json() == {
-        "id": task_id, "name": "Mow lawn", "last_done": None, "log": []}
+        "id": task_id, "name": "Mow lawn", "last_done": None, "kind": "task", "log": []}
     assert client.delete('/tasks/999/log/2026-10-01').status_code == 404
 
 
@@ -316,12 +316,115 @@ def test_v2_db_is_migrated(monkeypatch, tmp_path):
 
     # Habits keep the order they were shown in before (by id) and nothing else changes
     assert client.get('/habits').get_json() == [
-        {"id": 2, "name": "Read", "created": "2026-09-01", "done": ["2026-10-02"]},
-        {"id": 4, "name": "Run", "created": "2026-09-01", "done": []},
-        {"id": 9, "name": "Stretch", "created": "2026-10-01", "done": []},
+        {"id": 2, "name": "Read", "created": "2026-09-01", "area": None, "done": ["2026-10-02"]},
+        {"id": 4, "name": "Run", "created": "2026-09-01", "area": None, "done": []},
+        {"id": 9, "name": "Stretch", "created": "2026-10-01", "area": None, "done": []},
     ]
-    assert client.get('/tasks').get_json() == [{"id": 1, "name": "Mow lawn", "last_done": "2026-10-01", "log": ["2026-10-01"]}]
+    assert client.get('/tasks').get_json() == [{"id": 1, "name": "Mow lawn", "last_done": "2026-10-01", "kind": "task", "log": ["2026-10-01"]}]
     assert client.get('/days').get_json() == []
     assert (tmp_path / "backups" / "data-pre-migration-v3.db").exists()
     assert client.put('/habits/order', json={"ids": [9, 2, 4]}).status_code == 200
     assert [h["id"] for h in client.get('/habits').get_json()] == [9, 2, 4]
+
+
+def test_habit_areas(client):
+    a = client.post('/habits', json={"name": "Run", "area": "body"}).get_json()
+    assert a["area"] == "body"
+    b = client.post('/habits', json={"name": "Read"}).get_json()
+    assert b["area"] is None
+    assert client.post('/habits', json={"name": "X", "area": "finance"}).status_code == 400
+
+    # Area and name can each be changed on their own
+    assert client.patch(f'/habits/{b["id"]}', json={"area": "learning"}).get_json() == {"id": b["id"], "name": "Read", "area": "learning"}
+    assert client.patch(f'/habits/{b["id"]}', json={"name": "Read books"}).get_json() == {"id": b["id"], "name": "Read books", "area": "learning"}
+    assert client.patch(f'/habits/{b["id"]}', json={"area": None}).get_json()["area"] is None
+    assert client.patch(f'/habits/{b["id"]}', json={"area": "Body"}).status_code == 400
+    assert client.patch('/habits/999', json={"area": "body"}).status_code == 404
+
+    # A bad area must not let a good name through, and a duplicate name must not let a good area through
+    assert client.patch(f'/habits/{b["id"]}', json={"name": "Novels", "area": "nope"}).status_code == 400
+    assert client.patch(f'/habits/{b["id"]}', json={"name": "Run", "area": "mind"}).status_code == 409
+    assert [(h["name"], h["area"]) for h in client.get('/habits').get_json()] == [("Run", "body"), ("Read books", None)]
+
+
+def test_people_are_a_separate_list(client):
+    mum = client.post('/tasks', json={"name": "Mum", "kind": "person"}).get_json()
+    assert mum == {"id": mum["id"], "name": "Mum", "last_done": None, "kind": "person", "log": []}
+    # The same name may be on both lists, but not twice on one
+    assert client.post('/tasks', json={"name": "Mum"}).status_code == 201
+    dup = client.post('/tasks', json={"name": "Mum", "kind": "person"})
+    assert dup.status_code == 409 and dup.get_json() == {"error": "Person already exists"}
+    assert client.post('/tasks', json={"name": "", "kind": "person"}).get_json() == {"error": "Person name is required"}
+    assert client.post('/tasks', json={"name": "Sam", "kind": "pet"}).status_code == 400
+
+    # Being in touch, undoing it, renaming and deleting all work as they do for tasks
+    url = f'/tasks/{mum["id"]}'
+    client.patch(url, json={"last_done": "2026-10-01"})
+    assert client.patch(url, json={"last_done": "2026-10-11"}).get_json()["log"] == ["2026-10-01", "2026-10-11"]
+    assert client.delete(f'{url}/log/2026-10-11').get_json() == {
+        "id": mum["id"], "name": "Mum", "last_done": "2026-10-01", "kind": "person", "log": ["2026-10-01"]}
+    sam = client.post('/tasks', json={"name": "Sam", "kind": "person"}).get_json()
+    assert client.patch(f'/tasks/{sam["id"]}', json={"name": "Mum"}).get_json() == {"error": "Person already exists"}
+    assert client.patch(url, json={"name": "Mum and Dad"}).get_json()["kind"] == "person"
+    assert [(t["name"], t["kind"]) for t in client.get('/tasks').get_json()] == [
+        ("Mum and Dad", "person"), ("Mum", "task"), ("Sam", "person")]
+    assert client.delete(url).status_code == 200
+
+
+def test_v3_db_is_migrated(monkeypatch, tmp_path):
+    conn = sqlite3.connect(tmp_path / "data.db")
+    conn.executescript("""
+        CREATE TABLE habits (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, created TEXT, position INTEGER);
+        CREATE TABLE habit_history (
+            habit_id INTEGER NOT NULL REFERENCES habits(id) ON DELETE CASCADE,
+            date TEXT NOT NULL, PRIMARY KEY (habit_id, date));
+        CREATE TABLE tasks (id INTEGER PRIMARY KEY, name TEXT UNIQUE, last_done DATE);
+        CREATE TABLE task_log (
+            task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            date TEXT NOT NULL, PRIMARY KEY (task_id, date));
+        CREATE TABLE days (date TEXT PRIMARY KEY, rating INTEGER, note TEXT NOT NULL DEFAULT '');
+        INSERT INTO habits VALUES (1, 'Run', '2026-09-01', 2), (2, 'Read', '2026-09-01', 1);
+        INSERT INTO habit_history VALUES (2, '2026-10-02');
+        INSERT INTO tasks VALUES (5, 'Mow lawn', '2026-10-09'), (8, 'Call bank', NULL);
+        INSERT INTO task_log VALUES (5, '2026-10-01'), (5, '2026-10-09');
+        INSERT INTO days VALUES ('2026-10-09', 3, 'A good one');
+        PRAGMA user_version = 3;
+    """)
+    conn.commit()
+    conn.close()
+    client = load_app(monkeypatch, tmp_path).app.test_client()
+
+    assert client.get('/habits').get_json() == [
+        {"id": 2, "name": "Read", "created": "2026-09-01", "area": None, "done": ["2026-10-02"]},
+        {"id": 1, "name": "Run", "created": "2026-09-01", "area": None, "done": []},
+    ]
+    # Rebuilding the tasks table must keep ids, kinds default to task, and above all keep the log
+    assert client.get('/tasks').get_json() == [
+        {"id": 5, "name": "Mow lawn", "last_done": "2026-10-09", "kind": "task", "log": ["2026-10-01", "2026-10-09"]},
+        {"id": 8, "name": "Call bank", "last_done": None, "kind": "task", "log": []},
+    ]
+    assert client.get('/days').get_json() == [{"date": "2026-10-09", "rating": 3, "note": "A good one"}]
+    assert (tmp_path / "backups" / "data-pre-migration-v4.db").exists()
+
+    # The log is still tied to its task after the rebuild: deleting the task removes it
+    client.delete('/tasks/5')
+    conn = sqlite3.connect(tmp_path / "data.db")
+    assert conn.execute("SELECT COUNT(*) FROM task_log").fetchone()[0] == 0
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    conn.close()
+
+
+def test_refuses_a_database_newer_than_the_code(monkeypatch, tmp_path):
+    module = load_app(monkeypatch, tmp_path)
+    conn = sqlite3.connect(tmp_path / "data.db")
+    conn.execute(f"PRAGMA user_version = {module.SCHEMA_VERSION + 1}")
+    conn.commit()
+    conn.close()
+    with pytest.raises(RuntimeError, match="schema version"):
+        load_app(monkeypatch, tmp_path)
+    conn = sqlite3.connect(tmp_path / "data.db")
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == module.SCHEMA_VERSION + 1
+    conn.close()
+    # Leave the module importable for the tests that follow
+    os.remove(tmp_path / "data.db")
+    load_app(monkeypatch, tmp_path)

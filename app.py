@@ -14,7 +14,11 @@ BACKUP_DIR = os.environ.get("BACKUP_DIR", os.path.join(os.path.dirname(os.path.a
 # Number of daily backups to keep; 0 disables backups
 BACKUP_KEEP = int(os.environ.get("BACKUP_KEEP", "14"))
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+# The parts of life a habit can belong to; a habit may also have none
+AREAS = ('body', 'mind', 'people', 'learning')
+# The "days since" lists: things to do now and then, and people to stay in touch with
+KINDS = {'task': 'Task', 'person': 'Person'}
 NOTE_MAX_LENGTH = 5000
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 DAILY_BACKUP_RE = re.compile(r"data-\d{4}-\d{2}-\d{2}\.db")
@@ -136,12 +140,44 @@ def migrate_v3():
     finally:
         conn.close()
 
+# Version 4 gives habits an area and lets the "days since" list hold people as well as tasks.
+# The tasks table is rebuilt so a name only has to be unique within its own list.
+def migrate_v4():
+    backup_db("pre-migration-v4")
+    # No PRAGMA foreign_keys here on purpose: with it on, dropping the old tasks table would
+    # cascade and delete every task_log row.
+    conn = sqlite3.connect(DB_PATH, isolation_level=None)
+    try:
+        conn.executescript("""
+        BEGIN;
+        ALTER TABLE habits ADD COLUMN area TEXT;
+        CREATE TABLE tasks_new (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            last_done DATE,
+            kind TEXT NOT NULL DEFAULT 'task',
+            UNIQUE (kind, name)
+        );
+        INSERT INTO tasks_new (id, name, last_done) SELECT id, name, last_done FROM tasks;
+        DROP TABLE tasks;
+        ALTER TABLE tasks_new RENAME TO tasks;
+        PRAGMA user_version = 4;
+        COMMIT;
+        """)
+    finally:
+        conn.close()
+
 def schema_version():
     with db() as conn:
         return conn.execute("PRAGMA user_version").fetchone()[0]
 
 # Initialize the database
 def init_db():
+    # Older code must not run against a newer database: it would stamp the old version on it,
+    # and the next start of the newer code would then try to migrate it a second time.
+    if schema_version() > SCHEMA_VERSION:
+        raise RuntimeError(f"{DB_PATH} is schema version {schema_version()} but this code only knows "
+                           f"version {SCHEMA_VERSION}. Run the newer code, or restore a backup from {BACKUP_DIR}.")
     with db() as conn:
         habit_columns = [row[1] for row in conn.execute("PRAGMA table_info(habits)")]
     if schema_version() == 0 and 'history' in habit_columns:
@@ -150,6 +186,8 @@ def init_db():
         migrate_v2()
     if schema_version() == 2:
         migrate_v3()
+    if schema_version() == 3:
+        migrate_v4()
 
     with db() as conn:
         conn.execute("""
@@ -157,7 +195,8 @@ def init_db():
             id INTEGER PRIMARY KEY,
             name TEXT UNIQUE NOT NULL,
             created TEXT,
-            position INTEGER
+            position INTEGER,
+            area TEXT
         )
         """)
         conn.execute("""
@@ -170,8 +209,10 @@ def init_db():
         conn.execute("""
         CREATE TABLE IF NOT EXISTS tasks (
             id INTEGER PRIMARY KEY,
-            name TEXT UNIQUE,
-            last_done DATE
+            name TEXT NOT NULL,
+            last_done DATE,
+            kind TEXT NOT NULL DEFAULT 'task',
+            UNIQUE (kind, name)
         )
         """)
         conn.execute("""
@@ -203,6 +244,17 @@ def body():
     data = request.get_json(silent=True)
     return data if isinstance(data, dict) else {}
 
+AREA_ERROR = "area must be one of " + ", ".join(AREAS) + ", or null"
+
+def is_area(value):
+    return value is None or value in AREAS
+
+# One task or person as the API returns it, with every day it was done
+def task_json(conn, task_id):
+    row = conn.execute("SELECT id, name, last_done, kind FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    log = [r[0] for r in conn.execute("SELECT date FROM task_log WHERE task_id = ? ORDER BY date", (task_id,))]
+    return {"id": row[0], "name": row[1], "last_done": row[2], "kind": row[3], "log": log}
+
 def clean_name(data):
     name = data.get('name')
     return name.strip() if isinstance(name, str) else ''
@@ -216,8 +268,8 @@ def manage_habits():
     with db() as conn:
         if request.method == 'GET':
             habits = {}
-            for habit_id, name, created in conn.execute("SELECT id, name, created FROM habits ORDER BY position, id"):
-                habits[habit_id] = {"id": habit_id, "name": name, "created": created, "done": []}
+            for habit_id, name, created, area in conn.execute("SELECT id, name, created, area FROM habits ORDER BY position, id"):
+                habits[habit_id] = {"id": habit_id, "name": name, "created": created, "area": area, "done": []}
             for habit_id, day in conn.execute("SELECT habit_id, date FROM habit_history ORDER BY date"):
                 habits[habit_id]["done"].append(day)
             return jsonify(list(habits.values()))
@@ -230,13 +282,16 @@ def manage_habits():
         created = data.get('created', date.today().isoformat())
         if not is_date(created):
             return jsonify({"error": "created must be a YYYY-MM-DD date"}), 400
+        area = data.get('area')
+        if not is_area(area):
+            return jsonify({"error": AREA_ERROR}), 400
         try:
             # New habits go to the end of the list
             c = conn.execute("""
-                INSERT INTO habits (name, created, position)
-                VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM habits))
-            """, (name, created))
-            return jsonify({"id": c.lastrowid, "name": name, "created": created, "done": []}), 201
+                INSERT INTO habits (name, created, area, position)
+                VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM habits))
+            """, (name, created, area))
+            return jsonify({"id": c.lastrowid, "name": name, "created": created, "area": area, "done": []}), 201
         except sqlite3.IntegrityError:
             return jsonify({"error": "Habit already exists"}), 409
 
@@ -262,16 +317,26 @@ def manage_habit(habit_id):
                 return jsonify({"error": "Habit not found"}), 404
             return jsonify({"status": "deleted"}), 200
 
-        name = clean_name(body())
-        if not name:
+        # "name" and "area" are each optional; validate both before writing either
+        data = body()
+        name = clean_name(data)
+        if 'name' in data and not name:
             return jsonify({"error": "Habit name is required"}), 400
-        try:
-            c = conn.execute("UPDATE habits SET name = ? WHERE id = ?", (name, habit_id))
-        except sqlite3.IntegrityError:
-            return jsonify({"error": "Habit already exists"}), 409
-        if c.rowcount == 0:
+        if not is_area(data.get('area')):
+            return jsonify({"error": AREA_ERROR}), 400
+        if not conn.execute("SELECT 1 FROM habits WHERE id = ?", (habit_id,)).fetchone():
             return jsonify({"error": "Habit not found"}), 404
-        return jsonify({"id": habit_id, "name": name}), 200
+
+        if 'area' in data:
+            conn.execute("UPDATE habits SET area = ? WHERE id = ?", (data['area'], habit_id))
+        if 'name' in data:
+            try:
+                conn.execute("UPDATE habits SET name = ? WHERE id = ?", (name, habit_id))
+            except sqlite3.IntegrityError:
+                conn.rollback()
+                return jsonify({"error": "Habit already exists"}), 409
+        row = conn.execute("SELECT name, area FROM habits WHERE id = ?", (habit_id,)).fetchone()
+        return jsonify({"id": habit_id, "name": row[0], "area": row[1]}), 200
 
 @app.route('/habits/<int:habit_id>/history/<day>', methods=['PUT'])
 def set_habit_day(habit_id, day):
@@ -293,20 +358,24 @@ def manage_tasks():
     with db() as conn:
         if request.method == 'GET':
             tasks = {}
-            for task_id, name, last_done in conn.execute("SELECT id, name, last_done FROM tasks ORDER BY id"):
-                tasks[task_id] = {"id": task_id, "name": name, "last_done": last_done, "log": []}
+            for task_id, name, last_done, kind in conn.execute("SELECT id, name, last_done, kind FROM tasks ORDER BY id"):
+                tasks[task_id] = {"id": task_id, "name": name, "last_done": last_done, "kind": kind, "log": []}
             for task_id, day in conn.execute("SELECT task_id, date FROM task_log ORDER BY date"):
                 tasks[task_id]["log"].append(day)
             return jsonify(list(tasks.values()))
 
-        name = clean_name(body())
+        data = body()
+        kind = data.get('kind', 'task')
+        if kind not in KINDS:
+            return jsonify({"error": "kind must be task or person"}), 400
+        name = clean_name(data)
         if not name:
-            return jsonify({"error": "Task name is required"}), 400
+            return jsonify({"error": f"{KINDS[kind]} name is required"}), 400
         try:
-            c = conn.execute("INSERT INTO tasks (name, last_done) VALUES (?, ?)", (name, None))
-            return jsonify({"id": c.lastrowid, "name": name, "last_done": None, "log": []}), 201
+            c = conn.execute("INSERT INTO tasks (name, last_done, kind) VALUES (?, ?, ?)", (name, None, kind))
+            return jsonify(task_json(conn, c.lastrowid)), 201
         except sqlite3.IntegrityError:
-            return jsonify({"error": "Task already exists"}), 409
+            return jsonify({"error": f"{KINDS[kind]} already exists"}), 409
 
 @app.route('/tasks/<int:task_id>', methods=['PATCH', 'DELETE'])
 def manage_task(task_id):
@@ -321,12 +390,14 @@ def manage_task(task_id):
         data = body()
         name = clean_name(data)
         last_done = data.get('last_done')
-        if 'name' in data and not name:
-            return jsonify({"error": "Task name is required"}), 400
         if last_done is not None and not is_date(last_done):
             return jsonify({"error": "last_done must be a YYYY-MM-DD date or null"}), 400
-        if not conn.execute("SELECT 1 FROM tasks WHERE id = ?", (task_id,)).fetchone():
+        row = conn.execute("SELECT kind FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not row:
             return jsonify({"error": "Task not found"}), 404
+        label = KINDS[row[0]]
+        if 'name' in data and not name:
+            return jsonify({"error": f"{label} name is required"}), 400
 
         if 'last_done' in data:
             conn.execute("UPDATE tasks SET last_done = ? WHERE id = ?", (last_done, task_id))
@@ -337,11 +408,9 @@ def manage_task(task_id):
                 conn.execute("UPDATE tasks SET name = ? WHERE id = ?", (name, task_id))
             except sqlite3.IntegrityError:
                 conn.rollback()
-                return jsonify({"error": "Task already exists"}), 409
+                return jsonify({"error": f"{label} already exists"}), 409
 
-        row = conn.execute("SELECT id, name, last_done FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        log = [r[0] for r in conn.execute("SELECT date FROM task_log WHERE task_id = ? ORDER BY date", (task_id,))]
-        return jsonify({"id": row[0], "name": row[1], "last_done": row[2], "log": log}), 200
+        return jsonify(task_json(conn, task_id)), 200
 
 # Take back a day a task was marked done; last_done falls back to the time before, if any
 @app.route('/tasks/<int:task_id>/log/<day>', methods=['DELETE'])
@@ -353,8 +422,7 @@ def undo_task_day(task_id, day):
         log = [r[0] for r in conn.execute("SELECT date FROM task_log WHERE task_id = ? ORDER BY date", (task_id,))]
         last_done = log[-1] if log else None
         conn.execute("UPDATE tasks SET last_done = ? WHERE id = ?", (last_done, task_id))
-        name = conn.execute("SELECT name FROM tasks WHERE id = ?", (task_id,)).fetchone()[0]
-        return jsonify({"id": task_id, "name": name, "last_done": last_done, "log": log}), 200
+        return jsonify(task_json(conn, task_id)), 200
 
 @app.route('/days', methods=['GET'])
 def list_days():

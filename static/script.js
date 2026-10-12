@@ -10,6 +10,13 @@ const MAX_CALENDAR_WEEKS = 53;
 // Day ratings, worst to best; stored as 1, 2, 3
 const RATINGS = [{ value: 1, label: 'Bad' }, { value: 2, label: 'Okay' }, { value: 3, label: 'Good' }];
 const MAX_NOTES_SHOWN = 40;
+// The parts of life a habit can belong to
+const AREAS = [{ value: 'body', label: 'Body' }, { value: 'mind', label: 'Mind' }, { value: 'people', label: 'People' }, { value: 'learning', label: 'Learning' }];
+// Wording for the two "days since" lists: things to do now and then, and people to stay in touch with
+const SINCE_LISTS = {
+    task: { list: 'task-list', logs: 'logs', empty: 'Nothing is being counted yet.', done: 'Done today', times: 'Done', never: 'Never done' },
+    person: { list: 'people-list', logs: 'people-logs', empty: 'No one here yet. Add someone you want to stay close to.', done: 'In touch today', times: 'In touch', never: 'Not in touch yet' },
+};
 
 const state = {
     habits: [],
@@ -433,8 +440,13 @@ async function saveDay(dateString, changes) {
     return true;
 }
 
-async function addTask(name) {
-    if (await api('POST', '/tasks', { name })) fetchTasks();
+async function setHabitArea(id, area) {
+    await api('PATCH', `/habits/${id}`, { area });
+    fetchHabits();
+}
+
+async function addTask(name, kind) {
+    if (await api('POST', '/tasks', { name, kind })) fetchTasks();
 }
 
 async function markTaskDone(id) {
@@ -459,9 +471,35 @@ async function deleteTask(id) {
 
 // ---------- Today ----------
 
+function areaLabel(value) {
+    const area = AREAS.find(a => a.value === value);
+    return area ? area.label : null;
+}
+
 function habitCaption(habit, today) {
     const stats = habitStats(new Set(habit.done), today);
-    return `Streak ${pluralDays(stats.current)} · Best ${stats.best}`;
+    const area = areaLabel(habit.area);
+    return `${area ? `${area} · ` : ''}Streak ${pluralDays(stats.current)} · Best ${stats.best}`;
+}
+
+// Edit-mode control for a habit's area; pressing the chosen one again clears it
+function areaChoice(habit) {
+    const row = el('div', 'actions area-row');
+    row.appendChild(el('span', 'label', 'Area'));
+    const choice = el('div', 'area-choice');
+    choice.setAttribute('role', 'radiogroup');
+    choice.setAttribute('aria-label', `Area for ${habit.name}`);
+    AREAS.forEach(({ value, label }) => {
+        const selected = habit.area === value;
+        const button = el('button', '', label);
+        button.type = 'button';
+        button.setAttribute('role', 'radio');
+        button.setAttribute('aria-checked', String(selected));
+        button.addEventListener('click', () => setHabitArea(habit.id, selected ? null : value));
+        choice.appendChild(button);
+    });
+    row.appendChild(choice);
+    return row;
 }
 
 // The headline count and progress line, which change with every tick
@@ -566,11 +604,13 @@ function renderToday() {
         li.appendChild(row);
         li.appendChild(rowActions(nameText, habit.name,
             (newName) => renameHabit(habit.id, newName), () => deleteHabit(habit.id), [up, down]));
+        li.appendChild(areaChoice(habit));
         habitList.appendChild(li);
     });
 
     renderDayEntry();
-    renderTasks(today);
+    renderSinceList('task', today);
+    renderSinceList('person', today);
 }
 
 function ratingMark(value) {
@@ -645,14 +685,24 @@ function renderDayEntry() {
     }
 }
 
-function renderTasks(today) {
-    const taskList = document.getElementById('task-list');
+// People are listed longest-ago first, so whoever is most overdue is at the top; tasks keep their order
+function itemsOfKind(kind) {
+    const items = state.tasks.filter(task => task.kind === kind);
+    if (kind === 'person') items.sort((a, b) => (a.last_done || '').localeCompare(b.last_done || ''));
+    return items;
+}
+
+// kind: 'task' or 'person'
+function renderSinceList(kind, today) {
+    const wording = SINCE_LISTS[kind];
+    const items = itemsOfKind(kind);
+    const taskList = document.getElementById(wording.list);
     taskList.innerHTML = '';
-    if (state.tasks.length === 0) {
-        taskList.appendChild(el('li', 'empty', 'Nothing is being counted yet.'));
+    if (items.length === 0) {
+        taskList.appendChild(el('li', 'empty', wording.empty));
     }
 
-    state.tasks.forEach(task => {
+    items.forEach(task => {
         const li = document.createElement('li');
         const row = el('div', 'task');
         const name = el('span', 'name', task.name);
@@ -676,7 +726,7 @@ function renderTasks(today) {
         const doneToday = task.last_done === localDateString(today);
         row.appendChild(doneToday
             ? textButton('Undo', 'box-button', () => undoTaskToday(task.id))
-            : textButton('Done today', 'box-button', () => markTaskDone(task.id)));
+            : textButton(wording.done, 'box-button', () => markTaskDone(task.id)));
 
         li.appendChild(row);
         li.appendChild(rowActions(name, task.name,
@@ -956,17 +1006,66 @@ function renderRatings(summary, today) {
     }
 }
 
-function renderLogs(today) {
-    const container = document.getElementById('logs');
+// How each area did over the period, and a sentence on what is being neglected
+function renderAreas(summary) {
+    const container = document.getElementById('areas');
     container.innerHTML = '';
-    if (state.tasks.length === 0) {
-        container.appendChild(el('p', 'empty', 'Nothing is being counted yet.'));
+    const groups = [...AREAS, { value: null, label: 'No area' }].map(area => {
+        const entries = summary.entries.filter(entry => (entry.habit.area || null) === area.value);
+        const active = entries.reduce((sum, entry) => sum + entry.active, 0);
+        const done = entries.reduce((sum, entry) => sum + entry.done, 0);
+        return { ...area, habits: entries.length, active, done, rate: active ? done / active : null };
+    });
+
+    groups.forEach(group => {
+        // "No area" only appears when something is in it
+        if (group.value === null && group.habits === 0) return;
+        const row = el('div', 'weekday');
+        row.dataset.area = group.value || 'none';
+        row.appendChild(el('span', 'label', group.label));
+        const track = el('div', 'track');
+        const fill = document.createElement('div');
+        fill.style.width = `${(group.rate || 0) * 100}%`;
+        track.appendChild(fill);
+        row.appendChild(track);
+        row.appendChild(el('span', 'pct', formatPercent(group.rate)));
+        const count = `${group.habits} ${group.habits === 1 ? 'habit' : 'habits'}`;
+        row.setAttribute('data-tip', group.habits ? `${group.label} · ${group.done} of ${group.active} · ${count}` : `${group.label} · no habits`);
+        container.appendChild(row);
+    });
+
+    const named = groups.filter(group => group.value !== null);
+    const empty = named.filter(group => group.habits === 0).map(group => group.label);
+    const rated = named.filter(group => group.rate !== null).sort((a, b) => a.rate - b.rate);
+    const sentences = [];
+    if (empty.length === named.length) {
+        sentences.push('No habit has an area yet. Press Edit habits on the Today page to give each one an area.');
+    } else {
+        if (empty.length) {
+            const list = empty.length === 1 ? empty[0] : `${empty.slice(0, -1).join(', ')} or ${empty[empty.length - 1]}`;
+            sentences.push(`Nothing is tracked for ${list}.`);
+        }
+        if (rated.length > 1 && rated[0].rate < rated[rated.length - 1].rate) {
+            sentences.push(`${rated[0].label} is getting the least attention.`);
+        }
+    }
+    document.getElementById('area-note').textContent = sentences.join(' ');
+}
+
+// kind: 'task' or 'person'
+function renderLogs(kind, today) {
+    const wording = SINCE_LISTS[kind];
+    const items = itemsOfKind(kind);
+    const container = document.getElementById(wording.logs);
+    container.innerHTML = '';
+    if (items.length === 0) {
+        container.appendChild(el('p', 'empty', wording.empty));
         return;
     }
-    for (const task of state.tasks) {
+    for (const task of items) {
         const row = el('div', 'log');
         row.appendChild(el('span', 'name', task.name));
-        row.appendChild(el('span', 'label', `Done ${task.log.length} ${task.log.length === 1 ? 'time' : 'times'}`));
+        row.appendChild(el('span', 'label', `${wording.times} ${task.log.length} ${task.log.length === 1 ? 'time' : 'times'}`));
 
         const interval = averageInterval(task.log);
         const parts = [];
@@ -974,7 +1073,7 @@ function renderLogs(today) {
             const days = Math.max(0, daysBetween(parseLocalDate(task.last_done), today));
             parts.push(`Last on ${shortDate(parseLocalDate(task.last_done))}${days ? `, ${pluralDays(days)} ago` : ', today'}`);
         } else {
-            parts.push('Never done');
+            parts.push(wording.never);
         }
         if (interval !== null) parts.push(`about every ${pluralDays(Math.round(interval))}`);
         row.appendChild(el('span', 'detail', parts.join(' · ')));
@@ -1002,8 +1101,10 @@ function renderRecord() {
     renderRatings(summary, today);
     renderChart(summary);
     renderWeekdays(summary);
+    renderAreas(summary);
     renderEntries(summary, today);
-    renderLogs(today);
+    renderLogs('task', today);
+    renderLogs('person', today);
 }
 
 // ---------- page ----------
@@ -1037,8 +1138,17 @@ document.getElementById('task-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const taskInput = document.getElementById('task-input').value.trim();
     if (taskInput) {
-        addTask(taskInput);
+        addTask(taskInput, 'task');
         document.getElementById('task-input').value = '';
+    }
+});
+
+document.getElementById('person-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const personInput = document.getElementById('person-input').value.trim();
+    if (personInput) {
+        addTask(personInput, 'person');
+        document.getElementById('person-input').value = '';
     }
 });
 

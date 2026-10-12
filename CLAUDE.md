@@ -56,8 +56,8 @@ The browser checks run Playwright in Docker against a throwaway instance on `127
 
 ## The two views
 
-- **Today** is the main page: one row per habit to tick off for the day on screen, a count of how many are done, a Bad / Okay / Good rating and a free-text note for the day, and the "days since" tasks. Previous/next day buttons allow back-filling past days. Up/Down, Rename and Delete are hidden until an Edit button is pressed; there is one beside each list ("Edit habits", "Edit tasks") and either turns editing on for both. A task done today shows Undo instead of Done today.
-- **Record** is history and trends for a chosen period (7D, 30D, 90D, 1Y, All): headline figures, the day ratings as a calendar of coloured squares with the notes listed under it, a completion chart (daily bars, weekly above 92 days), a weekday breakdown, and one entry per habit with a calendar of squares, sortable by rate, change, streak, best streak or name. Period and sort are remembered in `localStorage`.
+- **Today** is the main page: one row per habit to tick off for the day on screen, a count of how many are done, a Bad / Okay / Good rating and a free-text note for the day, a People list (who you want to stay in touch with, most overdue first) and the "days since" tasks. Previous/next day buttons allow back-filling past days. Up/Down, Rename, Delete and each habit's area (Body, Mind, People, Learning, or none) are hidden until an Edit button is pressed; there is one beside each list ("Edit habits", "Edit people", "Edit tasks") and either turns editing on for both. A task done today shows Undo instead of Done today.
+- **Record** is history and trends for a chosen period (7D, 30D, 90D, 1Y, All): headline figures, the day ratings as a calendar of coloured squares with the notes listed under it, a completion chart (daily bars, weekly above 92 days), a weekday breakdown, a breakdown by area with a sentence on what is neglected, and one entry per habit with a calendar of squares, sortable by rate, change, streak, best streak or name. Period and sort are remembered in `localStorage`.
 
 - The masthead has a light/dark toggle. With no saved choice the page follows the device; the toggle pins one on that device (`localStorage`, applied by a small inline script in `<head>` before first paint).
 - Phone layout is the `max-width: 560px` block in the stylesheet, plus larger touch targets for coarse pointers. It was checked at 320, 360, 390 and 430 px wide.
@@ -74,10 +74,10 @@ After a UI change, run `tests/e2e/run.sh` and look at the screenshots it saves i
 | --- | --- | --- |
 | `/` | GET | Renders the page |
 | `/habits` | GET, POST | GET returns `[{id, name, created, done: ["YYYY-MM-DD", ...]}]`; POST takes `name` and the browser's local date as `created` |
-| `/habits/<id>` | PATCH, DELETE | PATCH `{name}` renames |
+| `/habits/<id>` | PATCH, DELETE | PATCH takes `name` and/or `area` (`body`, `mind`, `people`, `learning` or null) |
 | `/habits/order` | PUT | Body `{ids: [...]}` with every habit id once, in display order |
 | `/habits/<id>/history/<date>` | PUT | Body `{done: true\|false}`; idempotent |
-| `/tasks` | GET, POST | "Days since" items: `{id, name, last_done, log: [dates]}` |
+| `/tasks` | GET, POST | "Days since" items of both kinds: `{id, name, last_done, kind, log: [dates]}`. `kind` is `task` (default) or `person`; the page splits them into two lists |
 | `/tasks/<id>` | PATCH, DELETE | PATCH takes `name` and/or `last_done` (date or null); a date is also added to the log |
 | `/tasks/<id>/log/<date>` | DELETE | Undo: removes that day from the log; `last_done` falls back to the previous entry |
 | `/days` | GET | `[{date, rating, note}]` for every day that has either |
@@ -87,12 +87,12 @@ Errors come back as `{error: "..."}` with 400 / 404 / 409, and the page shows th
 
 ## Data model
 
-- `habits(id, name UNIQUE, created, position)` — `created` is the first day the habit counts from; `position` is the display order
+- `habits(id, name UNIQUE, created, position, area)` — `created` is the first day the habit counts from; `position` is the display order; `area` is one of `AREAS` in `app.py` or NULL
 - `habit_history(habit_id -> habits.id ON DELETE CASCADE, date, PRIMARY KEY(habit_id, date))` — a row means "done that day"; unchecking deletes the row.
-- `tasks(id, name UNIQUE, last_done)`
+- `tasks(id, name, last_done, kind, UNIQUE(kind, name))` — tasks and people share this table and all its routes; only the wording differs (`KINDS` in `app.py`, `SINCE_LISTS` in `script.js`)
 - `task_log(task_id -> tasks.id ON DELETE CASCADE, date, PRIMARY KEY(task_id, date))` — every day a task was done
 - `days(date PRIMARY KEY, rating, note)` — a row exists only while the day has a rating or a note
-- `PRAGMA user_version` holds the schema version (currently 3). Older databases are migrated step by step on startup, each step after saving a copy to `backups/data-pre-migration-v<N>.db`. Add new schema changes as a new `migrate_vN` step rather than editing the existing ones.
+- `PRAGMA user_version` holds the schema version (currently 4). The app refuses to start on a database newer than its code, so deploying an older commit after a migration needs a restore from `backups/` first. Older databases are migrated step by step on startup, each step after saving a copy to `backups/data-pre-migration-v<N>.db`. Add new schema changes as a new `migrate_vN` step rather than editing the existing ones.
 
 ## Things to know before changing code
 
