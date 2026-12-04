@@ -68,14 +68,14 @@ with sync_playwright() as p:
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     page.clock.install(time=NOW)
     page.goto(BASE)
-    page.wait_for_selector("#habit-list label")
+    page.wait_for_selector("#habit-list .habit")
 
     css = lambda sel, prop: page.eval_on_selector(sel, f"e => getComputedStyle(e).{prop}")
     check("follows the device by default (light)", bg(page) == LIGHT_BG and page.get_attribute("html", "data-theme") is None)
     check("toggle offers Dark", page.inner_text("#theme-toggle").strip().lower() == "dark" and page.get_attribute("#theme-toggle", "aria-label") == "Switch to dark mode")
     check("done tick is blue", css("#habit-list .habit.done .tick", "backgroundColor") == BLUE, css("#habit-list .habit.done .tick", "backgroundColor"))
     check("weekday in the headline is blue", css("#day-title em", "color") == BLUE)
-    check("section headings are blue", css(".section-head h2", "color") == BLUE)
+    check("section headings are blue", css("#today-blocks .section-head h2", "color") == BLUE)
     check("progress line is blue", css("#progress-bar", "backgroundColor") == BLUE)
     check("body text stays ink", css("#habit-list .habit:not(.done) .name-text", "color") == "rgb(26, 24, 20)")
     page.screenshot(path="/shots/colour-today-light.png", full_page=True)
@@ -92,15 +92,18 @@ with sync_playwright() as p:
     # the choice must be applied before first paint on the next load
     page.add_init_script("document.addEventListener('DOMContentLoaded', () => { window.__themeAtParse = document.documentElement.dataset.theme || null; })")
     page.reload()
-    page.wait_for_selector("#habit-list label")
+    page.wait_for_selector("#habit-list .habit")
     check("choice survives a reload", bg(page) == DARK_BG and page.inner_text("#theme-toggle").strip().lower() == "light")
     check("applied before the page paints (no flash)", page.evaluate("window.__themeAtParse") == "dark")
-    page.click("text=Record")
+    check("the ledger recolours with the theme", css("#all-cells b", "backgroundColor") == BLUE_DARK)
+    page.click("#open-record")
     page.wait_for_selector("#entries .entry")
     check("charts recolour with the theme", css("#chart .bar", "fill") == BLUE_DARK and css("#entries .cell.on", "fill") == BLUE_DARK)
     page.screenshot(path="/shots/colour-record-dark.png", full_page=True)
+    page.keyboard.press("Escape")
     page.click("#theme-toggle")
-    check("toggle back to light on the record page", bg(page) == LIGHT_BG and css("#chart .bar", "fill") == BLUE and css("#periods button[aria-pressed=true]", "backgroundColor") == BLUE)
+    page.wait_for_timeout(400)
+    check("toggle back to light", bg(page) == LIGHT_BG and css("#all-cells b", "backgroundColor") == BLUE and css("#periods button[aria-pressed=true]", "backgroundColor") == BLUE)
     page.screenshot(path="/shots/colour-record-light.png", full_page=True)
 
     # pinned light must beat a device that asks for dark, and vice versa
@@ -115,7 +118,7 @@ with sync_playwright() as p:
     context = browser.new_context(timezone_id=TZ, locale="en-US", viewport={"width": 1000, "height": 900}, color_scheme="dark")
     page = context.new_page()
     page.goto(BASE)
-    page.wait_for_selector("#habit-list label")
+    page.wait_for_selector("#habit-list .habit")
     check("with no choice saved, a dark device gets dark", bg(page) == DARK_BG and page.inner_text("#theme-toggle").strip().lower() == "light")
     page.emulate_media(color_scheme="light")
     page.wait_for_timeout(100)
@@ -130,7 +133,7 @@ with sync_playwright() as p:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.clock.install(time=NOW)
         page.goto(BASE)
-        page.wait_for_selector("#habit-list label")
+        page.wait_for_selector("#habit-list .habit")
         page.wait_for_selector("#rating button")
 
         def overflow():
@@ -138,14 +141,14 @@ with sync_playwright() as p:
 
         def offscreen():
             # visible elements whose box sticks out past the right edge (ignoring scrollable calendars)
-            return page.evaluate("""() => [...document.querySelectorAll('.page *')].filter(e => {
-                if (e.closest('.calendar') || e.closest('svg')) return false;
+            return page.evaluate("""() => [...document.querySelectorAll('.page *, dialog[open] *')].filter(e => {
+                if (e.closest('.calendar') || e.closest('svg') || e.closest('#tip')) return false;
                 const r = e.getBoundingClientRect();
                 return r.width > 0 && r.height > 0 && (r.right > window.innerWidth + 0.5 || r.left < -0.5);
             }).map(e => e.tagName + '.' + e.className).slice(0, 5)""")
 
         def small_targets():
-            return page.evaluate("""() => [...document.querySelectorAll('button, .masthead a, .habit')].filter(e => {
+            return page.evaluate("""() => [...document.querySelectorAll('button, .tick, .habit')].filter(e => {
                 const r = e.getBoundingClientRect();
                 return r.width > 0 && r.height > 0 && !e.disabled && r.height < 40;
             }).map(e => (e.id || e.className || e.textContent.trim()) + ':' + Math.round(e.getBoundingClientRect().height)).slice(0, 8)""")
@@ -154,13 +157,13 @@ with sync_playwright() as p:
         check(f"{width}px today: nothing off screen", offscreen() == [], str(offscreen()))
         check(f"{width}px today: touch targets at least 40px", small_targets() == [], str(small_targets()))
         mast = page.locator(".masthead").bounding_box()
-        check(f"{width}px: masthead stays on one line", mast["height"] < 60, str(mast["height"]))
+        check(f"{width}px: masthead stays compact", mast["height"] < 110, str(mast["height"]))
         gap = page.evaluate("document.querySelector('.masthead nav').getBoundingClientRect().left - document.querySelector('.masthead > span').getBoundingClientRect().right")
         check(f"{width}px: masthead name and links don't touch", gap >= 10, str(gap))
         page.screenshot(path=f"/shots/phone-{width}-today.png", full_page=True)
 
         # tapping works with touch
-        first = page.locator("#habit-list label.habit").nth(1)
+        first = page.locator("#habit-list .habit").nth(1)
         was = first.locator("input").is_checked()
         first.locator(".tick").tap()
         page.wait_for_timeout(250)
@@ -168,45 +171,35 @@ with sync_playwright() as p:
         first.locator(".tick").tap()
         page.wait_for_timeout(250)
 
-        page.locator("#edit-toggle").tap()
-        check(f"{width}px editing: no sideways scroll", overflow() <= 0, str(overflow()))
-        check(f"{width}px editing: nothing off screen", offscreen() == [], str(offscreen()))
-        check(f"{width}px editing: touch targets at least 40px", small_targets() == [], str(small_targets()))
-        if width == 320:
-            page.screenshot(path="/shots/phone-320-editing.png", full_page=True)
-        page.locator("#edit-toggle").tap()
-
-        page.locator(".masthead a[data-view=try]").tap()
-        page.wait_for_selector("#try-list .name")
-        check(f"{width}px to try: no sideways scroll", overflow() <= 0, str(overflow()))
-        check(f"{width}px to try: nothing off screen", offscreen() == [], str(offscreen()))
-        check(f"{width}px to try: touch targets at least 40px", small_targets() == [], str(small_targets()))
-        page.locator("#tried-list .try >> text=Change").tap()
-        page.locator("#edit-tries").tap()
-        check(f"{width}px to try, editing: no sideways scroll", overflow() <= 0, str(overflow()))
-        check(f"{width}px to try, editing: nothing off screen", offscreen() == [], str(offscreen()))
-        check(f"{width}px to try, editing: touch targets at least 40px", small_targets() == [], str(small_targets()))
-        if width == 320:
-            page.screenshot(path="/shots/phone-320-try-editing.png", full_page=True)
-        page.locator("#edit-tries").tap()
-
-        page.locator(".masthead a[data-view=record]").tap()
-        page.wait_for_selector("#entries .entry")
         for period in ("7D", "30D", "90D", "1Y", "All"):
             page.locator(f"#periods >> text={period}").tap()
             page.wait_for_timeout(120)
-            check(f"{width}px record {period}: no sideways scroll", overflow() <= 0, str(overflow()))
-            check(f"{width}px record {period}: nothing off screen", offscreen() == [], str(offscreen()))
-        check(f"{width}px record: touch targets at least 40px", small_targets() == [], str(small_targets()))
-        scrolled = page.evaluate("(() => { const c = document.querySelector('#entries .calendar'); return [c.scrollWidth > c.clientWidth, Math.abs(c.scrollLeft + c.clientWidth - c.scrollWidth) < 2]; })()")
-        check(f"{width}px record: calendars sit at their newest end", scrolled[1], str(scrolled))
-        page.locator("#periods >> text=90D").tap()
-        page.wait_for_timeout(120)
-        page.screenshot(path=f"/shots/phone-{width}-record.png", full_page=True)
+            check(f"{width}px {period}: no sideways scroll", overflow() <= 0, str(overflow()))
+            check(f"{width}px {period}: nothing off screen", offscreen() == [], str(offscreen()))
+        page.locator("#periods >> text=30D").tap()
+        page.locator("#arrange").tap()
+        check(f"{width}px arranging: nothing off screen", overflow() <= 0 and offscreen() == [], str(offscreen()))
+        check(f"{width}px arranging: touch targets at least 40px", small_targets() == [], str(small_targets()))
+        page.locator("#arrange").tap()
+
+        for name, button in (("habits", "#edit-habits"), ("people", "#edit-people"), ("tasks", "#edit-tasks"), ("try", "#edit-try"), ("notes", "#open-notes"), ("record", "#open-record")):
+            page.locator(button).tap()
+            if name == "try":
+                page.locator("#tried-list .try >> text=Change").tap()
+            inner = page.evaluate("n => { const d = document.getElementById('panel-' + n); return d.scrollWidth - d.clientWidth; }", name)
+            check(f"{width}px {name} panel: no sideways scroll", overflow() <= 0 and inner <= 0, str(inner))
+            check(f"{width}px {name} panel: nothing off screen", offscreen() == [], str(offscreen()))
+            check(f"{width}px {name} panel: touch targets at least 40px", small_targets() == [], str(small_targets()))
+            if name == "record":
+                scrolled = page.evaluate("(() => { const c = document.querySelector('#entries .calendar'); return Math.abs(c.scrollLeft + c.clientWidth - c.scrollWidth) < 2; })()")
+                check(f"{width}px record: calendars sit at their newest end", scrolled)
+            if width == 320:
+                page.screenshot(path=f"/shots/phone-320-{name}.png")
+            page.locator(f"#panel-{name} .panel-close").tap()
         page.locator("#theme-toggle").tap()
         check(f"{width}px: theme toggle works by touch", bg(page) == DARK_BG)
         if width == 390:
-            page.screenshot(path="/shots/phone-390-record-dark.png", full_page=True)
+            page.screenshot(path="/shots/phone-390-dark.png", full_page=True)
         context.close()
 
     check("no page errors", errors == [], str(errors))

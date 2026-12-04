@@ -43,7 +43,7 @@ with sync_playwright() as p:
     api("PATCH", f"/tasks/{task}", {"last_done": day(9)})
     api("PATCH", f"/tasks/{task}", {"last_done": day(2)})
 
-    context = browser.new_context(timezone_id=TZ, locale="en-US", viewport={"width": 1000, "height": 1400})
+    context = browser.new_context(timezone_id=TZ, locale="en-US", viewport={"width": 1400, "height": 1400})
     page = context.new_page()
     errors, alerts = [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -51,7 +51,7 @@ with sync_playwright() as p:
     page.on("dialog", lambda d: (alerts.append(d.message), d.dismiss()))
     page.clock.install(time=NOW)
     page.goto(BASE)
-    page.wait_for_selector("#habit-list label")
+    page.wait_for_selector("#habit-list .habit")
     page.wait_for_selector("#rating button")
 
     def settle():
@@ -91,7 +91,7 @@ with sync_playwright() as p:
     check("status says saved", page.inner_text("#note-status").lower() == "saved", page.inner_text("#note-status"))
     page.keyboard.press("Enter")
     page.keyboard.type("Second line\nThird line\nFourth line")
-    check("box grows with the text", note.bounding_box()["height"] > h0 + 40, f"{h0} -> {note.bounding_box()['height']}")
+    check("on one screen the box keeps its size", abs(note.bounding_box()["height"] - h0) < 2, f"{h0} -> {note.bounding_box()['height']}")
     check("typing isn't interrupted by saves", note.input_value().endswith("Fourth line"))
 
     # leaving the day straight after typing still saves, under the right date
@@ -119,7 +119,7 @@ with sync_playwright() as p:
 
     # ---------- task undo ----------
     row = page.locator("#task-list .task").first
-    check("task starts 2 days ago", row.locator(".since b").inner_text() == "2" and row.locator("button").inner_text().lower() == "done today")
+    check("task starts 2 days ago", row.locator(".since b").inner_text() == "2" and row.locator("button").inner_text().lower() == "done")
     row.locator("button").click()
     page.wait_for_function("document.querySelector('#task-list .since b').innerText === 'Today'")
     check("after Done today the button is Undo", row.locator("button").inner_text().lower() == "undo")
@@ -132,14 +132,14 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#task-list .since b').innerText === '2'")
     t = api("GET", "/tasks")[0]
     check("undo restores the previous date and log", t["last_done"] == day(2) and t["log"] == [day(9), day(2)], str(t))
-    check("button is Done today again", row.locator("button").inner_text().lower() == "done today")
+    check("button is Done today again", row.locator("button").inner_text().lower() == "done")
 
     # ---------- reorder ----------
     def order():
         return [n.inner_text() for n in page.locator("#habit-list .name-text").all()]
     check("move buttons hidden until editing", not page.locator("button[aria-label$=' down']").first.is_visible())
-    page.click("#edit-toggle")
-    items = page.locator("#habit-list li")
+    page.click("#edit-habits")
+    items = page.locator("#habit-edit li")
     check("first can't move up, last can't move down", items.nth(0).locator("button[aria-label$=' up']").is_disabled() and items.nth(2).locator("button[aria-label$=' down']").is_disabled()
           and not items.nth(0).locator("button[aria-label$=' down']").is_disabled())
     items.nth(0).locator("button[aria-label$=' down']").click()
@@ -151,45 +151,41 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#habit-list .name-text').innerText === 'Stretch'")
     check("move up twice", order() == ["Stretch", "Run", "Read"], str(order()))
     check("order saved on the server", [h["name"] for h in api("GET", "/habits")] == ["Stretch", "Run", "Read"])
-    check("row numbers follow the new order", [n.inner_text() for n in page.locator("#habit-list .index").all()] == ["01", "02", "03"])
     page.reload()
-    page.wait_for_selector("#habit-list label")
+    page.wait_for_selector("#habit-list .habit")
     check("order survives a reload", order() == ["Stretch", "Run", "Read"], str(order()))
     page.fill("#habit-input", "Newest")
-    page.click("text=Add habit")
-    page.wait_for_function("document.querySelectorAll('#habit-list label').length === 4")
+    page.locator("#habit-form button").click()
+    page.wait_for_function("document.querySelectorAll('#habit-list .habit').length === 4")
     check("a new habit goes last", order() == ["Stretch", "Run", "Read", "Newest"], str(order()))
 
     # ---------- removing a habit, from the button beside the list ----------
     top = page.locator("#edit-habits")
-    check("an Edit habits button sits right above the list", top.is_visible() and top.inner_text().lower() == "edit habits"
+    check("an Edit habits button sits right above the list", top.is_visible() and "edit habits" in top.inner_text().lower()
           and top.bounding_box()["y"] < page.locator("#habit-list").bounding_box()["y"])
-    check("Delete is hidden until editing", not page.locator("#habit-list button.danger").first.is_visible())
+    check("Delete is hidden until editing", not page.locator("#habit-edit button.danger").first.is_visible())
     top.click()
-    check("both edit buttons switch together", top.inner_text().lower() == "done editing" and page.inner_text("#edit-toggle").lower() == "done editing"
-          and top.get_attribute("aria-pressed") == "true" and page.get_attribute("#edit-toggle", "aria-pressed") == "true")
-    check("Delete is now shown on every habit", all(b.is_visible() for b in page.locator("#habit-list button.danger").all()) and page.locator("#habit-list button.danger").count() == 4)
+    check("Delete is now shown on every habit", all(b.is_visible() for b in page.locator("#habit-edit button.danger").all()) and page.locator("#habit-edit button.danger").count() == 4)
     newest = api("GET", "/habits")[3]["id"]
     api("PUT", f"/habits/{newest}/history/{day(0)}", {"done": True})
-    remove = page.locator("#habit-list li").nth(3).locator("button.danger")
+    remove = page.locator("#habit-edit li").nth(3).locator("button.danger")
     remove.click()
     remove.click()
-    page.wait_for_function("document.querySelectorAll('#habit-list label').length === 3")
+    page.wait_for_function("document.querySelectorAll('#habit-list .habit').length === 3")
     check("habit removed from the list and the server", order() == ["Stretch", "Run", "Read"] and [h["name"] for h in api("GET", "/habits")] == ["Stretch", "Run", "Read"])
-    page.fill("#habit-input", "Newest")
-    page.click("text=Add habit")
-    page.wait_for_function("document.querySelectorAll('#habit-list label').length === 4")
+    page.fill("#habit-input-2", "Newest")
+    page.locator("#habit-form-2 button").click()
+    page.wait_for_function("document.querySelectorAll('#habit-list .habit').length === 4")
     check("its history went with it", api("GET", "/habits")[3]["done"] == [])
-    top.click()
-    check("leaving edit mode restores both labels", top.inner_text().lower() == "edit habits" and page.inner_text("#edit-toggle").lower() == "edit tasks"
-          and not page.locator("#habit-list button.danger").first.is_visible())
+    page.keyboard.press("Escape")
+    check("closing the panel hides Delete again", not page.locator("#habit-edit button.danger").first.is_visible())
 
     # ---------- areas ----------
-    caption = lambda i: page.locator("#habit-list .habit .label").nth(i).inner_text().lower()
-    check("no area in the caption at first", caption(0) == "streak 0 days · best 0", caption(0))
+    caption = lambda i: " ".join(page.locator("#habit-list .habit").nth(i).locator(".name .label").all_inner_texts()).lower()
+    check("no area in the caption at first", caption(0) == "", caption(0))
     check("area control hidden until editing", not page.locator(".area-choice").first.is_visible())
     page.click("#edit-habits")
-    rows = page.locator("#habit-list li")
+    rows = page.locator("#habit-edit li")
 
     def set_area(i, label):
         rows.nth(i).locator(".area-choice button", has_text=label).click()
@@ -199,9 +195,9 @@ with sync_playwright() as p:
     set_area(0, "Body")
     check("area saved and shown as chosen", api("GET", "/habits")[0]["area"] == "body"
           and rows.nth(0).locator(".area-choice button[aria-checked=true]").inner_text().lower() == "body")
-    check("caption names the area", caption(0) == "body · streak 0 days · best 0", caption(0))
+    check("caption names the area", caption(0) == "body", caption(0))
     set_area(0, "Body")
-    check("pressing the chosen area again clears it", api("GET", "/habits")[0]["area"] is None and caption(0) == "streak 0 days · best 0")
+    check("pressing the chosen area again clears it", api("GET", "/habits")[0]["area"] is None and caption(0) == "")
     set_area(0, "Body")
     set_area(1, "Mind")
     set_area(2, "Learning")
@@ -209,7 +205,7 @@ with sync_playwright() as p:
     check("areas per habit", [(h["name"], h["area"]) for h in api("GET", "/habits")] == [("Stretch", "body"), ("Run", "mind"), ("Read", "body"), ("Newest", None)],
           str([(h["name"], h["area"]) for h in api("GET", "/habits")]))
     check("order and names untouched by setting areas", order() == ["Stretch", "Run", "Read", "Newest"])
-    page.click("#edit-habits")
+    page.keyboard.press("Escape")
     check("area control hidden again", not page.locator(".area-choice").first.is_visible())
 
     # ---------- people ----------
@@ -217,7 +213,7 @@ with sync_playwright() as p:
     check("people list starts with a hint", "stay close" in page.inner_text("#people-list").lower())
     for name in ("Mum", "Sam", "<b>Dad</b>"):
         page.fill("#person-input", name)
-        page.click("text=Add person")
+        page.click("#person-form button")
         page.wait_for_function("n => [...document.querySelectorAll('#people-list .name')].some(e => e.textContent === n)", arg=name)
     ids = {t["name"]: t["id"] for t in api("GET", "/tasks") if t["kind"] == "person"}
     check("people are saved as people, not tasks", set(ids) == {"Mum", "Sam", "<b>Dad</b>"} and page.locator("#task-list .task").count() == 1)
@@ -235,32 +231,32 @@ with sync_playwright() as p:
     check("in touch today moves them to the bottom", people_rows() == [("<b>Dad</b>", "never"), ("Sam", "3 days ago"), ("Mum", "today")], str(people_rows()))
     mum = [t for t in api("GET", "/tasks") if t["name"] == "Mum"][0]
     check("logged on the local date", mum["last_done"] == day(0) and mum["log"] == [day(20), day(0)], str(mum))
-    check("button becomes Undo", people.nth(2).locator("button").inner_text().lower() == "undo" and people.nth(0).locator("button").inner_text().lower() == "in touch today")
+    check("button becomes Undo", people.nth(2).locator("button").inner_text().lower() == "undo" and people.nth(0).locator("button").inner_text().lower() == "in touch")
     people.nth(2).locator("button").click()
     page.wait_for_function("document.querySelectorAll('#people-list .name')[1].textContent === 'Mum'")
     check("undo puts them back", people_rows() == [("<b>Dad</b>", "never"), ("Mum", "20 days ago"), ("Sam", "3 days ago")], str(people_rows()))
 
     page.fill("#person-input", "Mum")
-    page.click("text=Add person")
+    page.click("#person-form button")
     page.wait_for_selector("#error:not([hidden])")
     check("duplicate person is refused with a clear message", page.inner_text("#error") == "Person already exists", page.inner_text("#error"))
     page.fill("#task-input", "Mum")
-    page.click("text=Add task")
+    page.click("#task-form button")
     page.wait_for_function("document.querySelectorAll('#task-list .task').length === 2")
     check("the same name can be a task as well", page.locator("#people-list .task").count() == 3 and page.is_hidden("#error"))
 
-    check("people actions hidden until editing", not page.locator("#people-list .actions").first.is_visible())
+    check("people actions hidden until editing", not page.locator("#people-edit .actions").first.is_visible())
     page.click("#edit-people")
-    check("Edit people turns editing on everywhere", page.locator("#people-list .actions").first.is_visible() and page.inner_text("#edit-habits").lower() == "done editing")
-    page.locator("#people-list li").nth(2).locator("text=Rename").click()
+    check("Edit people shows them", page.locator("#people-edit .actions").first.is_visible())
+    page.locator("#people-edit li").nth(2).locator("text=Rename").click()
     page.keyboard.type("Samuel")
     page.keyboard.press("Enter")
     page.wait_for_function("[...document.querySelectorAll('#people-list .name')].some(e => e.textContent === 'Samuel')")
-    gone = page.locator("#people-list li").nth(0).locator("button.danger")
+    gone = page.locator("#people-edit li").nth(0).locator("button.danger")
     gone.click()
     gone.click()
     page.wait_for_function("document.querySelectorAll('#people-list .task').length === 2")
-    page.click("#edit-people")
+    page.keyboard.press("Escape")
     left = [(t["name"], t["kind"], t["last_done"]) for t in api("GET", "/tasks") if t["kind"] == "person"]
     check("rename and delete work for people", left == [("Mum", "person", day(20)), ("Samuel", "person", day(3))], str(left))
     api("PATCH", f"/tasks/{ids['Sam']}", {"last_done": day(13)})
@@ -281,32 +277,47 @@ with sync_playwright() as p:
     api("PUT", f"/days/{day(4)}", {"note": "Argument at work.\nWent to bed early."})
     api("PUT", f"/days/{day(12)}", {"note": "Best day in weeks"})
     api("PUT", f"/days/{day(150)}", {"rating": 3, "note": "Long ago"})
-    page.goto(BASE + "/#/record")
     page.reload()
-    page.wait_for_selector("#rating-calendar svg")
+    page.wait_for_selector("#rating-cells .cell-box b.level-1")
     page.click("#periods >> text=30D")
 
     def legend():
         return [" ".join(s.inner_text().split()).lower() for s in page.locator("#rating-legend > span").all()]
     # 30d: good = 2,3,6,12 -> 4 ; okay = today,5,20 -> 3 ; bad = 4,8,29 -> 3 ; unrated = 30 - 10 = 20
-    check("30d legend counts", legend() == ["good 4", "okay 3", "bad 3", "not rated 20"], str(legend()))
-    cal = page.locator("#rating-calendar")
-    check("30d: a square per day", cal.locator(".cell").count() == 30)
-    check("30d: coloured bars per rating", [cal.locator(f".fill-{n}").count() for n in (1, 2, 3)] == [3, 3, 4])
-    fills = {n: page.evaluate("n => getComputedStyle(document.querySelector('#rating-calendar .fill-' + n)).fill", n) for n in (1, 2, 3)}
+    check("30d legend counts", legend() == ["good 4", "okay 3", "bad 3"], str(legend()))
+    cal = page.locator("#rating-cells")
+    check("30d: a square per day", cal.locator(".cell-box").count() == 30)
+    check("30d: coloured bars per rating", [cal.locator(f".level-{n}").count() for n in (1, 2, 3)] == [3, 3, 4])
+    fills = {n: page.evaluate("n => getComputedStyle(document.querySelector('#rating-cells .level-' + n)).backgroundColor", n) for n in (1, 2, 3)}
     check("red / yellow / green", fills == {1: "rgb(165, 46, 24)", 2: "rgb(210, 160, 32)", 3: "rgb(46, 156, 134)"}, str(fills))
-    hs = {n: float(cal.locator(f".fill-{n}").first.get_attribute("height")) for n in (1, 2, 3)}
+    hs = {n: cal.locator(f".level-{n}").first.bounding_box()["height"] for n in (1, 2, 3)}
     check("bar height also encodes the rating", hs[1] < hs[2] < hs[3], str(hs))
-    tips = [c.get_attribute("data-tip") for c in cal.locator(".cell").all()]
-    check("tooltips name the rating", tips[-1] == "Sun 11 Oct · okay" and tips[-2] == "Sat 10 Oct · not rated" and tips[-5] == "Wed 7 Oct · bad" and tips[0] == "Sat 12 Sep · bad", f"{tips[0]} | {tips[-5]} | {tips[-2]} | {tips[-1]}")
-    cal.locator(".cell").nth(27).hover()
+    tips = [c.get_attribute("data-tip") for c in cal.locator(".cell-box").all()]
+    check("tooltips name the rating", tips[-1] == "Sun 11 Oct · okay" and tips[-2] == "Sat 10 Oct · not rated · Yesterday was better" and tips[-5] == "Wed 7 Oct · bad · Argument at work. Went to bed early." and tips[0] == "Sat 12 Sep · bad", f"{tips[0]} | {tips[-5]} | {tips[-2]} | {tips[-1]}")
+    cal.locator(".cell-box").nth(27).hover()
     check("hover works on a coloured square", page.is_visible("#tip") and page.inner_text("#tip") == "Fri 9 Oct · good", page.inner_text("#tip"))
 
+    check("a dot marks days with a note", cal.locator(".noted").count() == 3)
+    check("the sheet lists the latest notes", page.locator("#recent-notes .note").count() == 3)
+    page.click("#open-notes")
     notes = [[x for x in n.inner_text().split("\n") if x.strip()] for n in page.locator("#notes .note").all()]
     check("notes listed newest first with their rating", [n[0].lower() for n in notes] == ["sat 10 oct · not rated", "wed 7 oct · bad", "tue 29 sep · good"], str(notes))
-    check("note text is shown literally with line breaks", notes[1][1:] == ["Argument at work.", "Went to bed early."] and notes[0][1] == "Yesterday was better", str(notes))
+    check("note text is shown literally with line breaks", notes[1][2:] == ["Argument at work.", "Went to bed early."] and notes[0][2] == "Yesterday was better", str(notes))
     check("no markup injected from notes", page.locator("#notes b, #notes img").count() == 0)
     page.screenshot(path="/shots/ratings-30.png", full_page=True)
+    page.locator("#notes .note").nth(1).locator("text=Change").click()
+    page.wait_for_function("document.getElementById('day-note').value.startsWith('Argument')")
+    check("Change on a note shows that day, ready to edit", page.is_hidden("#panel-notes") and page.inner_text("#day-label").lower() == "4 days ago")
+    page.click("#day-today")
+    page.wait_for_function("document.getElementById('day-label').innerText.toLowerCase() === 'today'")
+
+    # ---------- pressing a day in the ledger ----------
+    page.locator(".habit").first.locator(".cells > i").nth(25).click()
+    page.wait_for_function("document.getElementById('day-label').innerText.toLowerCase() === '4 days ago'")
+    check("pressing a square shows that day and changes nothing", page.locator("#day-heads .selected").get_attribute("data-day") == day(4) and day(4) in api("GET", "/habits")[0]["done"])
+    check("its column is the outlined one", page.locator(".habit").first.locator(".selected").get_attribute("data-day") == day(4))
+    page.click("#day-today")
+    page.wait_for_function("document.getElementById('day-label').innerText.toLowerCase() === 'today'")
 
     # ---------- Record: areas and people (still on 30 days) ----------
     areas = [(" ".join(r.inner_text().lower().split()), r.get_attribute("data-tip")) for r in page.locator("#areas .weekday").all()]
@@ -315,22 +326,28 @@ with sync_playwright() as p:
     widths = [page.evaluate("i => document.querySelectorAll('#areas .track div')[i].getBoundingClientRect().width / document.querySelectorAll('#areas .track')[i].getBoundingClientRect().width", i) for i in range(5)]
     check("bar lengths match the rates", abs(widths[0] - 0.5) < 0.01 and abs(widths[1] - 0.2) < 0.01 and widths[2] == 0 and widths[4] == 0, str(widths))
     check("the note says what is neglected", page.inner_text("#area-note") == "Nothing is tracked for People or Learning. Mind is getting the least attention.", page.inner_text("#area-note"))
+    page.click("#edit-people")
     plogs = [[x for x in l.inner_text().split("\n") if x.strip()] for l in page.locator("#people-logs .log").all()]
     check("people log on the record page", [(l[0], l[1].lower()) for l in plogs] == [("Mum", "in touch 1 time"), ("Samuel", "in touch 2 times")]
           and plogs[0][2] == "Last on Mon 21 Sep, 20 days ago" and plogs[1][2] == "Last on Thu 8 Oct, 3 days ago · about every 10 days", str(plogs))
+    page.keyboard.press("Escape")
+    page.click("#edit-tasks")
     tlogs = [l.locator(".name").inner_text() for l in page.locator("#logs .log").all()]
     check("tasks and people stay in separate logs", tlogs == ["Water mom's plants", "Mum"], str(tlogs))
 
+    page.keyboard.press("Escape")
     page.click("#periods >> text=7D")
     # 7d = today..6 ago: good 2,3,6 ; okay today,5 ; bad 4 ; unrated 1
-    check("7d legend counts", legend() == ["good 3", "okay 2", "bad 1", "not rated 1"], str(legend()))
-    check("7d notes", page.locator("#notes .note").count() == 2)
+    check("7d legend counts", legend() == ["good 3", "okay 2", "bad 1"], str(legend()))
+    check("7d notes", page.locator("#recent-notes .note").count() == 2)
     page.click("#periods >> text=90D")
-    check("90d: week grid with all rated days", cal.locator(".cell").count() == 90 and sum(cal.locator(f".fill-{n}").count() for n in (1, 2, 3)) == 10)
+    check("90d: all rated days", cal.locator(".cell-box").count() == 90 and sum(cal.locator(f".level-{n}").count() for n in (1, 2, 3)) == 10)
     page.screenshot(path="/shots/ratings-90.png", full_page=True)
     page.click("#periods >> text=All")
-    check("all time reaches back to the oldest rated day", page.inner_text("#record-range") == "14 May 2026 to 11 October 2026" and legend()[0] == "good 5", f"{page.inner_text('#record-range')} {legend()}")
+    check("all time reaches back to the oldest rated day", page.text_content("#record-range") == "14 May 2026 to 11 October 2026" and legend()[0] == "good 5", f"{page.text_content('#record-range')} {legend()}")
+    page.click("#open-notes")
     check("oldest note shown under all time", page.locator("#notes .note").last.inner_text().strip().endswith("Long ago"))
+    page.keyboard.press("Escape")
 
     # ---------- phone, dark ----------
     page.set_viewport_size({"width": 390, "height": 844})
@@ -342,19 +359,21 @@ with sync_playwright() as p:
         check(f"phone: no sideways scroll on record {period}", sw <= cw, f"{sw} > {cw}")
     page.click("#periods >> text=30D")
     page.screenshot(path="/shots/ratings-phone.png", full_page=True)
-    page.click("text=Today")
-    page.wait_for_selector("#rating button")
-    page.click("#edit-toggle")
+    page.click("#edit-habits")
     sw, cw = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
     check("phone: no sideways scroll on today while editing", sw <= cw, f"{sw} > {cw}")
     page.screenshot(path="/shots/today2-phone.png", full_page=True)
-    page.click("#edit-toggle")
+    page.keyboard.press("Escape")
+    h0 = note.bounding_box()["height"]
+    note.fill("One\nTwo\nThree\nFour\nFive")
+    check("phone: the note box grows with the text", note.bounding_box()["height"] > h0 + 40)
+    note.fill("")
+    note.blur()
     page.set_viewport_size({"width": 1000, "height": 1400})
     page.screenshot(path="/shots/today2-desktop.png", full_page=True)
     page.emulate_media(color_scheme="dark")
-    page.click("text=Record")
-    page.wait_for_selector("#rating-calendar svg")
-    dark = {n: page.evaluate("n => getComputedStyle(document.querySelector('#rating-calendar .fill-' + n)).fill", n) for n in (1, 2, 3)}
+    page.wait_for_timeout(400)
+    dark = {n: page.evaluate("n => getComputedStyle(document.querySelector('#rating-cells .level-' + n)).backgroundColor", n) for n in (1, 2, 3)}
     check("dark mode uses its own rating colours", dark == {1: "rgb(217, 83, 44)", 2: "rgb(201, 154, 44)", 3: "rgb(47, 159, 132)"}, str(dark))
     page.screenshot(path="/shots/ratings-dark.png", full_page=True)
 

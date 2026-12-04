@@ -49,19 +49,26 @@ with sync_playwright() as p:
     page.wait_for_selector("#rating button")
 
     lower = lambda sel: " ".join(page.inner_text(sel).lower().split())
-    open_titles = lambda: [n.inner_text() for n in page.locator("#try-list .name").all()]
+    open_titles = lambda: [n.inner_text() for n in page.locator("#try-edit .name").all()]
     done_titles = lambda: [n.inner_text() for n in page.locator("#tried-list .name").all()]
 
-    # ---------- getting there ----------
-    check("menu has To try between Today and Record", [a.inner_text().lower() for a in page.locator(".masthead a").all()] == ["today", "to try", "record"])
-    page.click(".masthead a[data-view=try]")
-    check("To try page shown", page.is_visible("#view-try") and not page.is_visible("#view-today") and page.get_attribute(".masthead a[data-view=try]", "aria-current") == "page")
-    check("starts empty with a hint", page.get_attribute("#try-tally", "aria-label") == "0 to try" and "add something" in lower("#try-list") and lower("#tried-list") == "nothing done yet.")
+    # ---------- on the sheet ----------
+    check("the section starts empty with a hint", "add something" in lower("#try-list"))
+    page.fill("#try-input", "Quick idea")
+    page.locator("#try-form button").click()
+    page.wait_for_selector("#try-list .task")
+    check("added from the sheet", tries()["Quick idea"]["kind"] is None and page.inner_text("#try-list .name") == "Quick idea")
+    api("DELETE", f"/tries/{tries()['Quick idea']['id']}")
+    page.reload()
+    page.wait_for_selector("#rating button")
+    page.click("#edit-try")
+    check("Edit list opens the panel", page.is_visible("#panel-try"))
+    check("starts empty with a hint", lower("#try-tally") == "0 to try" and "add something" in lower("#try-edit") and lower("#tried-list") == "nothing done yet.")
 
     # ---------- adding ----------
     def add(text):
-        page.fill("#try-input", text)
-        page.click("text=Add to list")
+        page.fill("#try-input-2", text)
+        page.locator("#try-form-2 button").click()
         page.wait_for_timeout(250)
 
     kinds = page.locator("#try-kind button")
@@ -70,26 +77,26 @@ with sync_playwright() as p:
     add("Pottery class")
     t = tries()["Pottery class"]
     check("saved with the chosen kind and the local date", t["kind"] == "hobby" and t["created"] == day(0) and t["done"] is None, str(t))
-    check("caption shows kind and date", lower("#try-list .label") == "hobby · added sun 11 oct", lower("#try-list .label"))
+    check("caption shows kind and date", lower("#try-edit .label") == "hobby · added sun 11 oct", lower("#try-edit .label"))
     check("the kind stays chosen for the next one", kinds.nth(2).get_attribute("aria-checked") == "true")
     kinds.nth(2).click()
     check("pressing it again clears it", page.locator("#try-kind button[aria-checked=true]").count() == 0)
     add("Night market")
-    check("no kind is fine", tries()["Night market"]["kind"] is None and lower("#try-list li:first-child .label") == "added sun 11 oct")
+    check("no kind is fine", tries()["Night market"]["kind"] is None and lower("#try-edit li:first-child .label") == "added sun 11 oct")
 
     kinds.nth(0).click()
     add("Ramen place https://example.com/ramen?x=1")
     t = tries()["Ramen place"]
     check("a pasted link is split from the title", t["link"] == "https://example.com/ramen?x=1" and t["kind"] == "place", str(t))
-    link = page.locator("#try-list li:first-child .label a")
+    link = page.locator("#try-edit li:first-child .label a")
     check("link opens in a new tab safely", link.get_attribute("href") == "https://example.com/ramen?x=1" and link.get_attribute("target") == "_blank" and link.get_attribute("rel") == "noopener noreferrer")
     kinds.nth(0).click()
     add('<img src=x onerror="alert(1)">')
     add("javascript:alert(2)")
     check("markup and script links are just text", open_titles()[:2] == ["javascript:alert(2)", '<img src=x onerror="alert(1)">']
-          and page.locator("#try-list img").count() == 0 and page.locator("#try-list a").count() == 1)
+          and page.locator("#try-edit img").count() == 0 and page.locator("#try-edit a").count() == 1)
     check("newest first", open_titles() == ["javascript:alert(2)", '<img src=x onerror="alert(1)">', "Ramen place", "Night market", "Pottery class"], str(open_titles()))
-    check("count in the headline", page.get_attribute("#try-tally", "aria-label") == "5 to try" and page.inner_text("#try-tally .count") == "5")
+    check("count in the headline", lower("#try-tally") == "5 to try")
 
     # ---------- filtering ----------
     filters = page.locator("#try-filter button")
@@ -97,20 +104,21 @@ with sync_playwright() as p:
     filters.nth(3).click()
     check("filter by kind", open_titles() == ["Pottery class"] and filters.nth(3).get_attribute("aria-pressed") == "true")
     filters.nth(4).click()
-    check("empty filter says so", open_titles() == [] and lower("#try-list") == "nothing of this kind waiting.")
+    check("empty filter says so", open_titles() == [] and lower("#try-edit") == "nothing of this kind waiting.")
     filters.nth(3).click()
     page.reload()
     page.wait_for_selector("#try-list .name")
-    check("page and filter survive a reload", page.is_visible("#view-try") and open_titles() == ["Pottery class"])
+    page.click("#edit-try")
+    check("filter survives a reload",  open_titles() == ["Pottery class"])
     filters.nth(0).click()
 
     # ---------- doing one ----------
-    page.locator("#try-list li", has_text="Pottery class").locator("text=Done").click()
+    page.locator("#try-edit li", has_text="Pottery class").locator(".try .box-button").click()
     page.wait_for_selector("#tried-list .try-editor")
     t = tries()["Pottery class"]
     check("done on the local date", t["done"] == day(0), str(t))
     check("moves to the Done list", done_titles() == ["Pottery class"] and "Pottery class" not in open_titles())
-    check("counts update", page.get_attribute("#try-tally", "aria-label") == "4 to try" and lower("#tried-count") == "1 done · 1 this month", lower("#tried-count"))
+    check("counts update", lower("#try-tally") == "4 to try" and lower("#tried-count") == "1 done · 1 this month", lower("#tried-count"))
     check("rating and note open straight away", page.locator("#tried-list .try-editor .rating button").count() == 3 and page.is_visible("#tried-list .try-editor textarea"))
     page.locator("#tried-list .try-editor .rating button", has_text="Good").click()
     page.wait_for_function("document.querySelector('#tried-list .rating button[aria-checked=true]')")
@@ -134,30 +142,34 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelectorAll('#tried-list .try').length === 0")
     t = tries()["Pottery class"]
     check("not done after all puts it back, keeping what was written", t["done"] is None and t["rating"] == 3 and "Pottery class" in open_titles(), str(t))
-    page.locator("#try-list li", has_text="Pottery class").locator("text=Done").click()
+    page.locator("#try-edit li", has_text="Pottery class").locator(".try .box-button").click()
     page.wait_for_selector("#tried-list .try-editor")
     page.locator("#tried-list .try >> text=Close").click()
 
     # ---------- editing ----------
-    check("edit actions hidden until Edit list", not page.locator("#try-list .actions").first.is_visible())
-    page.click("#edit-tries")
-    row = page.locator("#try-list li", has_text="Night market")
+    row = page.locator("#try-edit li", has_text="Night market")
     row.locator("text=Rename").click()
     page.keyboard.type("Night market on Queen St")
     page.keyboard.press("Enter")
-    page.wait_for_function("[...document.querySelectorAll('#try-list .name')].some(e => e.textContent === 'Night market on Queen St')")
-    row = page.locator("#try-list li", has_text="Night market on Queen St")
+    page.wait_for_function("[...document.querySelectorAll('#try-edit .name')].some(e => e.textContent === 'Night market on Queen St')")
+    row = page.locator("#try-edit li", has_text="Night market on Queen St")
     row.locator(".sorts button", has_text="Experience").click()
     page.wait_for_timeout(250)
     check("rename and kind change", tries()["Night market on Queen St"]["kind"] == "experience", str(tries().keys()))
-    gone = page.locator("#try-list li", has_text="javascript:alert(2)").locator("button.danger")
+    gone = page.locator("#try-edit li", has_text="javascript:alert(2)").locator("button.danger")
     gone.click()
     check("delete needs a second press", "javascript:alert(2)" in tries())
     gone.click()
-    page.wait_for_function("![...document.querySelectorAll('#try-list .name')].some(e => e.textContent === 'javascript:alert(2)')")
+    page.wait_for_function("![...document.querySelectorAll('#try-edit .name')].some(e => e.textContent === 'javascript:alert(2)')")
     check("deleted", "javascript:alert(2)" not in tries())
-    page.click("#edit-tries")
     page.screenshot(path="/shots/try-desktop.png", full_page=True)
+    page.keyboard.press("Escape")
+    page.locator("#try-list .task", has_text="Ramen place").locator("button").click()
+    page.wait_for_selector("#tried-list .try-editor")
+    check("Done on the sheet opens the rating in the panel", page.is_visible("#panel-try") and tries()["Ramen place"]["done"] == day(0))
+    page.locator("#tried-list >> text=Not done after all").click()
+    page.wait_for_function("document.querySelectorAll('#tried-list .try').length === 1")
+    page.keyboard.press("Escape")
 
     # ---------- Record ----------
     old = api("POST", "/tries", {"title": "Sourdough", "kind": "recipe", "created": day(60)})["id"]
@@ -165,30 +177,38 @@ with sync_playwright() as p:
     page.goto(BASE + "/#/record")
     page.reload()
     page.wait_for_selector("#new-things .log")
-    page.click("#periods >> text=30D")
+    check("an old bookmark to Record opens the full record", page.is_visible("#panel-record"))
+
+    def show(period):
+        page.keyboard.press("Escape")
+        page.click(f"#periods >> text={period}")
+        page.click("#open-record")
+
+    show("30D")
     things = [[x for x in l.inner_text().split("\n") if x.strip()] for l in page.locator("#new-things .log").all()]
     check("30 days: what was tried, with rating and note", lower("#new-things-count") == "1 tried" and len(things) == 1 and things[0][0] == "Pottery class"
           and things[0][1].lower() == "hobby · sun 11 oct" and things[0][2].strip() == "Good · Messy. <b>Loved</b> it.", str(things))
-    page.click("#periods >> text=90D")
+    show("90D")
     names = [l.locator(".name").inner_text() for l in page.locator("#new-things .log").all()]
     check("90 days reaches the older one, newest first", names == ["Pottery class", "Sourdough"] and lower("#new-things-count") == "2 tried", str(names))
-    page.click("#periods >> text=7D")
+    show("7D")
     check("7 days", [l.locator(".name").inner_text() for l in page.locator("#new-things .log").all()] == ["Pottery class"])
 
     # ---------- phone and dark ----------
     page.set_viewport_size({"width": 390, "height": 844})
-    page.click(".masthead a[data-view=try]")
-    page.wait_for_selector("#try-list .name")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    page.click("#edit-try")
     page.locator("#tried-list .try >> text=Change").first.click()
-    page.click("#edit-tries")
     sw, cw = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
     check("phone: no sideways scroll with everything open", sw <= cw, f"{sw} > {cw}")
     page.screenshot(path="/shots/try-phone-editing.png", full_page=True)
-    page.click("#edit-tries")
     page.locator("#tried-list .try >> text=Close").click()
     page.screenshot(path="/shots/try-phone.png", full_page=True)
     page.set_viewport_size({"width": 1000, "height": 1400})
+    page.keyboard.press("Escape")
     page.click("#theme-toggle")
+    page.click("#edit-try")
     page.wait_for_timeout(300)
     page.screenshot(path="/shots/try-dark.png", full_page=True)
 

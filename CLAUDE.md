@@ -44,27 +44,31 @@ tests/e2e/run.sh             # browser checks, all five scripts
 tests/e2e/run.sh layout.py   # just one
 ```
 
-The browser checks run Playwright in Docker against a throwaway instance on `127.0.0.1:5001`, so they need Docker but nothing installed on the host, and never touch the live container or its data. The first run downloads a browser image of about 2 GB. `core.py` covers Today, Record and the statistics (seeded history with hand-worked expected numbers); `day.py` covers ratings, notes, task undo, reordering and removing habits, areas and people; `try.py` covers the To try page; `layout.py` covers colour, the theme toggle and phone widths; `fit.py` covers Today fitting on common desktop and laptop sizes and the reordering of sections. The clock is faked to 22:30 on 11 Oct 2026 in Toronto, a time when the UTC date is already the next day.
+The browser checks run Playwright in Docker against a throwaway instance on `127.0.0.1:5001`, so they need Docker but nothing installed on the host, and never touch the live container or its data. The first run downloads a browser image of about 2 GB. `core.py` covers the ledger and the statistics (seeded history with hand-worked expected numbers); `day.py` covers ratings, notes, task undo, reordering and removing habits, areas, people and pressing a past day; `try.py` covers To try; `layout.py` covers colour, the theme toggle and phone widths; `fit.py` covers fitting on one screen, shortened lists, folding, arranging, panels and the empty page. The clock is faked to 22:30 on 11 Oct 2026 in Toronto, a time when the UTC date is already the next day.
 
 ## Layout
 
 - `app.py` — the whole backend: schema, migration, backups, and all routes.
-- `templates/index.html` — the single page, holding three views switched by URL hash: Today (`#/today`, the default), To try (`#/try`) and Record (`#/record`).
-- `static/script.js` — all frontend logic: date helpers, statistics, and rendering for both views.
+- `templates/index.html` — the single page: the sheet (everything on one screen, no tabs) and the `<dialog>` panels that open beside it.
+- `static/script.js` — all frontend logic: date helpers, statistics, rendering, and fitting the sheet to the window.
 - `static/style.css` — all styling. Colours and fonts are CSS variables at the top. The dark values are listed twice on purpose: once for a device that asks for dark, once for `data-theme="dark"` set by the toggle. Change both together.
 - `static/fonts/` — Fraunces (variable, roman and italic) and IBM Plex Mono, served locally so the page works without internet.
 
-## The three views
+## The page
 
-- **Today** is the main page: one row per habit to tick off for the day on screen, a count of how many are done, a Bad / Okay / Good rating and a free-text note for the day, a People list (who you want to stay in touch with, most overdue first) and the "days since" tasks. Previous/next day buttons allow back-filling past days. Up/Down, Rename, Delete and each habit's area (Body, Mind, People, Learning, or none) are hidden until an Edit button is pressed; there is one beside each list ("Edit habits", "Edit people", "Edit tasks") and either turns editing on for both. A task done today shows Undo instead of Done today.
-- **To try** is a list of one-off new things (a place, an experience, a hobby, a recipe, or none of these), newest first, filterable by kind. Text containing a web link is split into a title and a link. Pressing Done moves an item to the Done list and opens its Bad / Okay / Good rating and note; "Not done after all" puts it back. It is a list the owner fills in; it deliberately does not recommend things.
-- **Record** is history and trends for a chosen period (7D, 30D, 90D, 1Y, All): headline figures, the day ratings as a calendar of coloured squares with the notes listed under it, a completion chart (daily bars, weekly above 92 days), a weekday breakdown, a breakdown by area with a sentence on what is neglected, the new things tried in the period, and one entry per habit with a calendar of squares, sortable by rate, change, streak, best streak or name. Period and sort are remembered in `localStorage`.
+There are no tabs. The sheet holds everything, top to bottom:
 
-- The masthead has a light/dark toggle. With no saved choice the page follows the device; the toggle pins one on that device (`localStorage`, applied by a small inline script in `<head>` before first paint).
-- Phone layout is the `max-width: 560px` block in the stylesheet, plus larger touch targets for coarse pointers. It was checked at 320, 360, 390 and 430 px wide.
+- **The day**: date, count, previous / next day. Every tick, rating and note applies to the day on screen.
+- **The ledger** (`renderLedger`): one row per habit with its days across, its rate, change, streak and best, and a tick. Under it, all habits together and the day ratings in the same columns. The period buttons (7D to All) set the columns: days when they fit, otherwise weeks, otherwise months (`ledgerColumns`). Pressing a square only shows that day; it never changes anything. The column headings sort, and a third press returns to the owner's order.
+- **The day, People, Days since, To try**: the things to fill in.
+- **Record**: figures, weekdays, areas and recent notes for the period. It folds.
 
-- On screens 1250px and wider, Today is laid out to fit in the window without scrolling: the date in a left column, the sections in two columns, and `fitToday()` in `script.js` stepping the density down (`.fit-1`, `.fit-2`) only if it still overflows. Narrower screens keep the single scrolling column.
-- The sections of Today and Record are `.block` elements that can be reordered in edit mode (Record has an "Arrange sections" button for this). The order is saved per device in `localStorage` as `todayOrder` / `recordOrder` and applied by `applyBlockOrder()`.
+Editing and the longer records are in panels (`PANELS`, `openPanel`): habits, people, tasks, try, notes, record. Reordering, renaming, deleting and areas exist only in the panels. `#error` and `#tip` are moved into an open panel because a modal dialog covers the rest of the page. Old `#/record` and `#/try` bookmarks open the matching panel.
+
+- **Fitting** (`fitSheet`): from 760px wide the page must not scroll. Every size is a multiple of `--s`; the largest `--s` that fits is found by halving. If the smallest doesn't fit, `FIT_STEPS` gives things up in order: long lists ("3 more"), add boxes, the record, the summary rows, and last of all habits ("Show 5 more habits"). Below 760px it is one scrolling column.
+- **Arrange** shows Move buttons on the sections; the order is per device (`todayOrder`, `recordOrder`).
+- The light/dark toggle follows the device until pressed, then is remembered (applied by a small inline script in `<head>` before first paint).
+- **To try** deliberately does not recommend things; the owner fills it in. Text containing a web link is split into a title and a link.
 
 ## Design
 
@@ -107,8 +111,8 @@ Errors come back as `{error: "..."}` with 400 / 404 / 409, and the page shows th
 - `init_db()` and the backup thread start at import time, so set `DB_PATH` before importing `app` (see `load_app` in the tests).
 - All dates are the browser's local calendar date, built with `localDateString()`. Do not use `toISOString()` for dates: it gives the UTC date.
 - All statistics (streaks, rates, the chart series) are computed in the browser from the full `done` lists, because only the browser knows the viewer's "today". A habit's rate only counts days since it started (`habitStart`), so new habits aren't penalised for days before they existed.
-- Ticking a habit updates the row in place and then saves; it only re-fetches if the save fails. A full re-render there would kill the tick animation.
-- The day's note saves 700 ms after typing stops, and immediately on leaving the box, changing day or view, or closing the page. `renderDayEntry` never overwrites the box while it has focus or an unsaved edit.
+- Ticking a habit updates its row, the summary rows and the record in place and then saves; it only re-fetches if the save fails. A full re-render there would kill the tick animation.
+- The day's note saves 700 ms after typing stops, and immediately on leaving the box, changing day, or closing the page. `renderDayEntry` never overwrites the box while it has focus or an unsaved edit.
 - Build DOM with `createElement` / `textContent`, never `innerHTML` with user-entered names.
 - Backups are same-disk copies in `data/backups/`: they protect against a bad migration or accidental deletion, not against losing the disk.
 - There is no auth.

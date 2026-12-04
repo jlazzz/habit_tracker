@@ -2,6 +2,8 @@ const MS_PER_DAY = 1000 * 60 * 60 * 24;
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const PERIOD_TITLES = { '7': 'Last 7 days', '30': 'Last 30 days', '90': 'Last 90 days', '365': 'Last year', 'all': 'All time' };
+// Narrowest a day can be drawn in the ledger before days are grouped into weeks, then months
+const MIN_CELL_SLOT = 8;
 const SORT_LABELS = { rate: 'Rate', change: 'Change', streak: 'Streak', best: 'Best', name: 'Name' };
 // Longer periods are charted per week; a bar per day gets too thin to read
 const MAX_DAILY_BARS = 92;
@@ -17,8 +19,8 @@ const TRY_KINDS = [{ value: 'place', label: 'Place', plural: 'Places' }, { value
 const AREAS = [{ value: 'body', label: 'Body' }, { value: 'mind', label: 'Mind' }, { value: 'people', label: 'People' }, { value: 'learning', label: 'Learning' }];
 // Wording for the two "days since" lists: things to do now and then, and people to stay in touch with
 const SINCE_LISTS = {
-    task: { list: 'task-list', logs: 'logs', empty: 'Nothing is being counted yet.', done: 'Done today', times: 'Done', never: 'Never done' },
-    person: { list: 'people-list', logs: 'people-logs', empty: 'No one here yet. Add someone you want to stay close to.', done: 'In touch today', times: 'In touch', never: 'Not in touch yet' },
+    task: { list: 'task-list', edit: 'task-edit', logs: 'logs', empty: 'Nothing is being counted yet.', done: 'Done today', short: 'Done', times: 'Done', never: 'Never done' },
+    person: { list: 'people-list', edit: 'people-edit', logs: 'people-logs', empty: 'No one yet. Add someone to stay close to.', done: 'In touch today', short: 'In touch', times: 'In touch', never: 'Not in touch yet' },
 };
 
 const state = {
@@ -31,7 +33,9 @@ const state = {
     openTry: null,            // id of the done item whose rating and note are open for editing
     day: startOfToday(),      // the day shown on the Today view
     period: loadSetting('period', '30'),
-    sort: loadSetting('sort', { key: 'rate', descending: true }),
+    sort: loadSetting('ledgerSort', null),        // null: the order set in Edit habits
+    allHabits: false,         // every habit shown, with the sections below put away
+    recordOpen: loadSetting('recordOpen', true),
 };
 
 // ---------- dates ----------
@@ -226,8 +230,9 @@ function recordSummary(habits, period, today, dayDates) {
     };
 }
 
-// Missing values always sort last, whichever direction is chosen
+// No sort keeps the owner's order. Missing values always sort last, whichever direction is chosen
 function sortEntries(entries, sort) {
+    if (!sort) return entries;
     const direction = sort.descending ? -1 : 1;
     return [...entries].sort((a, b) => {
         if (sort.key === 'name') return direction * a.habit.name.localeCompare(b.habit.name);
@@ -381,8 +386,8 @@ function startRename(nameElement, currentName, onSave) {
 function rowActions(nameElement, currentName, onRename, onDelete, extraButtons) {
     const actions = el('div', 'actions');
     (extraButtons || []).forEach(button => actions.appendChild(button));
-    actions.appendChild(textButton('Rename', 'text-button', () => startRename(nameElement, currentName, onRename)));
-    actions.appendChild(confirmButton('Delete', 'text-button danger', onDelete));
+    actions.appendChild(textButton('Rename', 'box-button', () => startRename(nameElement, currentName, onRename)));
+    actions.appendChild(confirmButton('Delete', 'box-button danger', onDelete));
     return actions;
 }
 
@@ -483,13 +488,7 @@ function areaLabel(value) {
     return area ? area.label : null;
 }
 
-function habitCaption(habit, today) {
-    const stats = habitStats(new Set(habit.done), today);
-    const area = areaLabel(habit.area);
-    return `${area ? `${area} · ` : ''}Streak ${pluralDays(stats.current)} · Best ${stats.best}`;
-}
-
-// Edit-mode control for a habit's area; pressing the chosen one again clears it
+// Edit control for a habit's area; pressing the chosen one again clears it
 function areaChoice(habit) {
     const row = el('div', 'actions area-row');
     row.appendChild(el('span', 'label', 'Area'));
@@ -526,98 +525,281 @@ function renderTally() {
     document.getElementById('progress-bar').style.width = total ? `${(done / total) * 100}%` : '0';
 }
 
+// ---------- the ledger ----------
+
+// Split a period into the columns of the ledger: days if they fit, otherwise weeks, otherwise months
+function ledgerColumns(range, width) {
+    const group = (unit) => {
+        const columns = [];
+        for (let date = range.from; date <= range.to; date = addDays(date, 1)) {
+            const starts = columns.length === 0 || unit === 'day'
+                || (unit === 'week' ? weekdayIndex(date) === 0 : date.getDate() === 1);
+            if (starts) columns.push({ from: date, to: date });
+            else columns[columns.length - 1].to = date;
+        }
+        return columns;
+    };
+    for (const unit of ['day', 'week']) {
+        const columns = group(unit);
+        if (columns.length * MIN_CELL_SLOT <= width) return { unit, columns };
+    }
+    return { unit: 'month', columns: group('month') };
+}
+
+function columnLabel(column) {
+    return column.from.getTime() === column.to.getTime()
+        ? shortDate(column.from) : `${shortDate(column.from)} – ${shortDate(column.to)}`;
+}
+
+// Fill a .cells row. describe(column) returns null for a blank, or { tip, share, level, noted }
+function fillCells(container, ledger, describe) {
+    const today = localDateString(startOfToday());
+    const selected = localDateString(state.day);
+    container.innerHTML = '';
+    container.style.setProperty('--n', ledger.columns.length);
+    ledger.columns.forEach(column => {
+        const cell = document.createElement('i');
+        const what = describe(column);
+        if (what) {
+            cell.className = 'cell-box';
+            cell.setAttribute('data-tip', what.tip);
+            const fill = document.createElement('b');
+            if (what.level) fill.className = `level-${what.level}`;
+            fill.style.height = `${what.share * 100}%`;
+            cell.appendChild(fill);
+            if (what.noted) cell.classList.add('noted');
+        }
+        if (ledger.unit === 'day') {
+            const day = localDateString(column.from);
+            cell.dataset.day = day;
+            if (day === selected) cell.classList.add('selected');
+            if (day === today) cell.classList.add('today');
+        }
+        container.appendChild(cell);
+    });
+}
+
+// The dates above the columns. Only as many as there is room to read.
+function renderDayHeads(ledger, width) {
+    const container = document.getElementById('day-heads');
+    fillCells(container, ledger, () => null);
+    const slot = Math.min(width / ledger.columns.length, 66);
+    const last = ledger.columns.length - 1;
+    const short = ledger.unit === 'day' && ledger.columns.length <= 31;
+    let previousLabel = -100;
+    ledger.columns.forEach((column, i) => {
+        const cell = container.children[i];
+        cell.setAttribute('data-tip', columnLabel(column) + (ledger.unit === 'day' ? ' · show this day' : ''));
+        if (short) {
+            if (slot >= 18 || (last - i) % 7 === 0) cell.textContent = column.from.getDate();
+        } else {
+            const before = i > 0 ? ledger.columns[i - 1].from : null;
+            const newMonth = !before || before.getMonth() !== column.from.getMonth();
+            if (newMonth && (i - previousLabel) * slot >= 34 && (last - i) * slot >= 14) {
+                cell.textContent = ledger.unit === 'month' && column.from.getMonth() === 0
+                    ? column.from.getFullYear() : column.from.toLocaleDateString('en-US', { month: 'short' });
+                previousLabel = i;
+            }
+        }
+    });
+}
+
+// How one habit did in one column, or null before it started
+function habitColumn(habit, done, start, column) {
+    let active = 0;
+    let count = 0;
+    for (let date = column.from > start ? column.from : start; date <= column.to; date = addDays(date, 1)) {
+        active++;
+        if (done.has(localDateString(date))) count++;
+    }
+    if (!active) return null;
+    const single = column.from.getTime() === column.to.getTime();
+    return { share: count / active, tip: `${columnLabel(column)} · ${single ? (count ? 'done' : 'missed') : `${count} of ${active}`}` };
+}
+
+let shown = null;   // the summary and columns the ledger was last drawn with
+
+function ledgerSummary() {
+    const today = startOfToday();
+    const summary = recordSummary(state.habits, state.period, today, Object.keys(state.days));
+    const width = document.getElementById('day-heads').clientWidth || 280;
+    shown = { today, summary, width, ledger: ledgerColumns(summary.range, width) };
+    return shown;
+}
+
+// The parts of a habit's row that a tick changes
+function fillHabitRow(row, entry) {
+    const { today, ledger } = shown;
+    const done = new Set(entry.habit.done);
+    const start = habitStart(entry.habit, today);
+    row.classList.toggle('done', done.has(localDateString(state.day)));
+    fillCells(row.querySelector('.cells'), ledger, column => habitColumn(entry.habit, done, start, column));
+    const stats = row.querySelector('.stats');
+    stats.innerHTML = '';
+    stats.setAttribute('data-tip', entry.active
+        ? `${entry.done} of ${pluralDays(entry.active)} · streak ${pluralDays(entry.streak)} · best ${entry.best}` : 'Not started in this period');
+    stats.appendChild(el('span', 'rate', formatPercent(entry.rate)));
+    stats.appendChild(el('span', 'change', entry.change === null ? '' : formatChange(entry.change).replace('no change', '=')));
+    stats.appendChild(el('span', 'streak', String(entry.streak)));
+    stats.appendChild(el('span', 'best', String(entry.best)));
+}
+
 // Tick or untick a habit for the day on screen. The row updates at once; the server follows.
 async function setHabitDay(habit, row, done) {
     const dayString = localDateString(state.day);
     habit.done = habit.done.filter(d => d !== dayString);
     if (done) habit.done = [...habit.done, dayString].sort();
 
-    row.classList.toggle('done', done);
-    row.querySelector('.label').textContent = habitCaption(habit, startOfToday());
-    row.querySelector('.week i:last-child').classList.toggle('on', done);
+    const { summary } = ledgerSummary();
+    fillHabitRow(row, summary.entries.find(entry => entry.habit === habit));
     renderTally();
+    renderSummaryRows();
+    renderRecord();
 
     const saved = await api('PUT', `/habits/${habit.id}/history/${dayString}`, { done });
     if (!saved) fetchHabits();
 }
 
-function renderToday() {
-    const today = startOfToday();
-    const day = state.day;
-    const dayString = localDateString(day);
-    const daysAgo = daysBetween(day, today);
+// Under the habits: all of them together, and the day ratings, in the same columns
+function renderSummaryRows() {
+    const { summary, ledger } = shown;
+    const byDay = new Map(summary.daily.map(d => [localDateString(d.date), d]));
+    fillCells(document.getElementById('all-cells'), ledger, column => {
+        let active = 0;
+        let done = 0;
+        for (let date = column.from; date <= column.to; date = addDays(date, 1)) {
+            const d = byDay.get(localDateString(date));
+            active += d.active;
+            done += d.done;
+        }
+        if (!active) return null;
+        return { share: done / active, tip: `${columnLabel(column)} · ${done} of ${active} (${formatPercent(done / active)})` };
+    });
+    document.getElementById('chart-unit').textContent = `Share done, per ${ledger.unit}`;
 
-    document.getElementById('view-today').classList.toggle('past', daysAgo > 0);
-    document.getElementById('day-label').textContent =
-        daysAgo === 0 ? 'Today' : daysAgo === 1 ? 'Yesterday' : `${daysAgo} days ago`;
-    const title = document.getElementById('day-title');
-    title.innerHTML = '';
-    title.appendChild(el('em', '', `${day.toLocaleDateString('en-US', { weekday: 'long' })},`));
-    title.appendChild(document.createElement('br'));
-    title.appendChild(document.createTextNode(`${day.getDate()} ${day.toLocaleDateString('en-US', { month: 'long' })}`));
-    document.getElementById('day-next').disabled = daysAgo === 0;
-    document.getElementById('day-today').hidden = daysAgo === 0;
-    renderTally();
+    fillCells(document.getElementById('rating-cells'), ledger, column => {
+        const ratings = [];
+        let note = '';
+        for (let date = column.from; date <= column.to; date = addDays(date, 1)) {
+            const entry = state.days[localDateString(date)];
+            if (entry && entry.rating) ratings.push(entry.rating);
+            if (entry && entry.note) note = entry.note;
+        }
+        const single = column.from.getTime() === column.to.getTime();
+        const level = ratings.length ? Math.round(ratings.reduce((sum, r) => sum + r, 0) / ratings.length) : null;
+        const counts = [...RATINGS].reverse().map(({ value, label }) => [ratings.filter(r => r === value).length, label.toLowerCase()]);
+        let what = ratings.length ? counts.filter(c => c[0]).map(c => c.join(' ')).join(', ') : 'not rated';
+        if (single) {
+            what = ratingLabel(level).toLowerCase();
+            if (note) what += ` · ${note.length > 60 ? `${note.slice(0, 60).trim()}…` : note}`.replace(/\s+/g, ' ');
+        }
+        return { share: level ? level / 3 : 0, level, noted: Boolean(note), tip: `${columnLabel(column)} · ${what}` };
+    });
+
+    // The legend doubles as the count of each rating in the period
+    const from = localDateString(summary.range.from);
+    const to = localDateString(summary.range.to);
+    const rated = Object.keys(state.days).filter(d => d >= from && d <= to && state.days[d].rating);
+    const legend = document.getElementById('rating-legend');
+    legend.innerHTML = '';
+    [...RATINGS].reverse().forEach(({ value, label }) => {
+        const item = document.createElement('span');
+        item.appendChild(ratingMark(value));
+        item.appendChild(document.createTextNode(label));
+        item.appendChild(el('b', '', String(rated.filter(d => state.days[d].rating === value).length)));
+        legend.appendChild(item);
+    });
+}
+
+function renderLedger() {
+    const { summary, ledger, width } = ledgerSummary();
+    const day = state.day;
+    renderDayHeads(ledger, width);
+
+    document.querySelectorAll('.ledger-head [data-sort]').forEach(button => {
+        const active = Boolean(state.sort) && button.dataset.sort === state.sort.key;
+        button.setAttribute('aria-pressed', String(active));
+        button.textContent = SORT_LABELS[button.dataset.sort] + (active ? (state.sort.descending ? ' ↓' : ' ↑') : '');
+    });
 
     const habitList = document.getElementById('habit-list');
     habitList.innerHTML = '';
     if (state.habits.length === 0) {
-        habitList.appendChild(el('li', 'empty', 'Nothing here yet. Add the first habit below.'));
+        habitList.appendChild(el('li', 'empty', 'Nothing here yet. Add your first habit above.'));
     }
-
-    state.habits.forEach((habit, i) => {
-        const done = new Set(habit.done);
+    sortEntries(summary.entries, state.sort).forEach(entry => {
+        const habit = entry.habit;
         const li = document.createElement('li');
-        const row = el('label', 'habit' + (done.has(dayString) ? ' done' : ''));
+        const row = el('div', 'habit ledger-row');
+        row.dataset.habit = habit.name;
 
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
-        checkbox.checked = done.has(dayString);
+        checkbox.id = `habit-${habit.id}`;
+        checkbox.checked = habit.done.includes(localDateString(day));
         checkbox.setAttribute('aria-label', `${habit.name}, ${shortDate(day)}`);
         checkbox.addEventListener('change', () => setHabitDay(habit, row, checkbox.checked));
 
-        const body = document.createElement('div');
-        const name = el('div', 'name');
-        const nameText = el('span', 'name-text', habit.name);
-        name.appendChild(nameText);
-        body.appendChild(name);
-        body.appendChild(el('p', 'label', habitCaption(habit, today)));
+        const name = el('label', 'name');
+        name.htmlFor = checkbox.id;
+        name.appendChild(el('span', 'name-text', habit.name));
+        if (areaLabel(habit.area)) name.appendChild(el('span', 'label', areaLabel(habit.area)));
 
-        // The seven days ending on the day shown, oldest first
-        const week = el('span', 'week');
-        week.setAttribute('aria-hidden', 'true');
-        for (let back = 6; back >= 0; back--) {
-            week.appendChild(el('i', done.has(localDateString(addDays(day, -back))) ? 'on' : ''));
-        }
-
-        const tick = el('span', 'tick');
+        const tick = el('label', 'tick');
+        tick.htmlFor = checkbox.id;
         const check = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
         check.appendChild(svg('path', { d: 'M4 12.5 L10 18.5 L20 6' }));
         tick.appendChild(check);
 
-        row.appendChild(checkbox);
-        row.appendChild(el('span', 'index', String(i + 1).padStart(2, '0')));
-        row.appendChild(body);
-        row.appendChild(week);
-        row.appendChild(tick);
+        row.append(checkbox, name, el('div', 'cells'), el('div', 'stats'), tick);
+        fillHabitRow(row, entry);
+        li.appendChild(row);
+        habitList.appendChild(li);
+    });
+    renderSummaryRows();
+}
 
-        const up = textButton('↑ Up', 'text-button', () => moveHabit(habit.id, -1));
-        const down = textButton('↓ Down', 'text-button', () => moveHabit(habit.id, 1));
+// Edit habits: order, name, area, delete
+function renderHabitPanel() {
+    const list = document.getElementById('habit-edit');
+    list.innerHTML = '';
+    if (state.habits.length === 0) list.appendChild(el('li', 'empty', 'Nothing here yet. Add the first habit below.'));
+    state.habits.forEach((habit, i) => {
+        const li = document.createElement('li');
+        const name = el('div', 'name');
+        const nameText = el('span', 'name-text', habit.name);
+        name.appendChild(nameText);
+        const up = textButton('↑ Up', 'box-button', () => moveHabit(habit.id, -1));
+        const down = textButton('↓ Down', 'box-button', () => moveHabit(habit.id, 1));
         up.disabled = i === 0;
         down.disabled = i === state.habits.length - 1;
         up.setAttribute('aria-label', `Move ${habit.name} up`);
         down.setAttribute('aria-label', `Move ${habit.name} down`);
-
-        li.appendChild(row);
-        li.appendChild(rowActions(nameText, habit.name,
-            (newName) => renameHabit(habit.id, newName), () => deleteHabit(habit.id), [up, down]));
-        li.appendChild(areaChoice(habit));
-        habitList.appendChild(li);
+        li.append(name, rowActions(nameText, habit.name,
+            (newName) => renameHabit(habit.id, newName), () => deleteHabit(habit.id), [up, down]), areaChoice(habit));
+        list.appendChild(li);
     });
+}
 
+function renderToday() {
+    const daysAgo = daysBetween(state.day, startOfToday());
+    const day = state.day;
+
+    document.getElementById('view').classList.toggle('past', daysAgo > 0);
+    document.getElementById('day-label').textContent =
+        daysAgo === 0 ? 'Today' : daysAgo === 1 ? 'Yesterday' : `${daysAgo} days ago`;
+    document.getElementById('tick-head').textContent = daysAgo === 0 ? 'Today' : `${day.getDate()} ${day.toLocaleDateString('en-US', { month: 'short' })}`;
+    const title = document.getElementById('day-title');
+    title.innerHTML = '';
+    title.appendChild(el('em', '', `${day.toLocaleDateString('en-US', { weekday: 'long' })},`));
+    title.appendChild(document.createTextNode(` ${day.getDate()} ${day.toLocaleDateString('en-US', { month: 'long' })}`));
+    document.getElementById('day-next').disabled = daysAgo === 0;
+    document.getElementById('day-today').hidden = daysAgo === 0;
+    renderTally();
+    renderLedger();
     renderDayEntry();
-    renderSinceList('task', today);
-    renderSinceList('person', today);
+    renderSinceList('task', startOfToday());
+    renderSinceList('person', startOfToday());
 }
 
 function ratingMark(value) {
@@ -627,11 +809,11 @@ function ratingMark(value) {
     return mark;
 }
 
-// The note box grows with its text instead of scrolling
+// On the single scrolling column the note box grows with its text; on one screen it keeps to its section
 function fitNote() {
     const note = document.getElementById('day-note');
     note.style.height = 'auto';
-    note.style.height = `${note.scrollHeight}px`;
+    if (!oneScreen.matches) note.style.height = `${note.scrollHeight}px`;
 }
 
 // A note is saved shortly after typing stops, and at once when leaving the box or the day
@@ -644,10 +826,13 @@ async function flushNote() {
     pendingNote.date = null;
     const saved = await saveDay(date, { note: document.getElementById('day-note').value });
     if (pendingNote.date === null) document.getElementById('note-status').textContent = saved ? 'Saved' : 'Not saved';
+    if (saved && shown) {
+        renderSummaryRows();
+        renderRecentNotes(shown.summary);
+    }
 }
 
 function noteChanged() {
-    fitToday();
     fitNote();
     clearTimeout(pendingNote.timer);
     pendingNote.date = localDateString(state.day);
@@ -655,7 +840,7 @@ function noteChanged() {
     document.getElementById('note-status').textContent = 'Saving…';
 }
 
-// Go to another day on the Today view, saving any half-typed note for the day being left first
+// Put another day on screen, saving any half-typed note for the day being left first
 async function showDay(date) {
     await flushNote();
     document.getElementById('note-status').textContent = '';
@@ -687,6 +872,8 @@ function renderDayEntry() {
     fillRating(document.getElementById('rating'), entry.rating, async (rating) => {
         await saveDay(dayString, { rating });
         renderDayEntry();
+        ledgerSummary();
+        renderSummaryRows();
     });
 
     // Leave the box alone while it is being typed in
@@ -704,47 +891,56 @@ function itemsOfKind(kind) {
     return items;
 }
 
+// "12 days ago", "Today" or "Never"
+function sinceText(task, today) {
+    const since = el('span', 'since');
+    const days = task.last_done ? Math.max(0, daysBetween(parseLocalDate(task.last_done), today)) : null;
+    since.appendChild(el('b', '', days === null ? 'Never' : days === 0 ? 'Today' : String(days)));
+    if (days) since.appendChild(el('span', 'label', days === 1 ? 'day ago' : 'days ago'));
+    return since;
+}
+
 // kind: 'task' or 'person'
 function renderSinceList(kind, today) {
     const wording = SINCE_LISTS[kind];
     const items = itemsOfKind(kind);
-    const taskList = document.getElementById(wording.list);
-    taskList.innerHTML = '';
-    if (items.length === 0) {
-        taskList.appendChild(el('li', 'empty', wording.empty));
-    }
+    const list = document.getElementById(wording.list);
+    list.innerHTML = '';
+    if (items.length === 0) list.appendChild(el('li', 'empty', wording.empty));
 
     items.forEach(task => {
-        const li = document.createElement('li');
-        const row = el('div', 'task');
+        const li = el('li', 'task');
         const name = el('span', 'name', task.name);
-
-        const since = el('span', 'since');
-        if (!task.last_done) {
-            since.appendChild(el('b', '', 'Never'));
-        } else {
-            const days = Math.max(0, daysBetween(parseLocalDate(task.last_done), today));
-            if (days === 0) {
-                since.appendChild(el('b', '', 'Today'));
-            } else {
-                since.appendChild(el('b', '', String(days)));
-                since.appendChild(el('span', 'label', days === 1 ? 'day ago' : 'days ago'));
-            }
-        }
-
-        row.appendChild(name);
-        row.appendChild(since);
+        name.title = task.name;
         // Once it's done today the button takes it back instead
         const doneToday = task.last_done === localDateString(today);
-        row.appendChild(doneToday
+        const button = doneToday
             ? textButton('Undo', 'box-button', () => undoTaskToday(task.id))
-            : textButton(wording.done, 'box-button', () => markTaskDone(task.id)));
-
-        li.appendChild(row);
-        li.appendChild(rowActions(name, task.name,
-            (newName) => renameTask(task.id, newName), () => deleteTask(task.id)));
-        taskList.appendChild(li);
+            : textButton(wording.short, 'box-button', () => markTaskDone(task.id));
+        button.setAttribute('aria-label', `${task.name}: ${doneToday ? 'undo' : wording.done}`);
+        button.setAttribute('data-tip', doneToday ? 'Take today back' : wording.done);
+        li.append(name, sinceText(task, today), button);
+        list.appendChild(li);
     });
+}
+
+// Edit people / Edit tasks: names and deleting
+function renderSincePanel(kind) {
+    const wording = SINCE_LISTS[kind];
+    const items = itemsOfKind(kind);
+    const list = document.getElementById(wording.edit);
+    list.innerHTML = '';
+    if (items.length === 0) list.appendChild(el('li', 'empty', wording.empty));
+    items.forEach(task => {
+        const li = document.createElement('li');
+        const name = el('div', 'name');
+        const nameText = el('span', 'name-text', task.name);
+        name.appendChild(nameText);
+        li.append(name, rowActions(nameText, task.name,
+            (newName) => renameTask(task.id, newName), () => deleteTask(task.id)));
+        list.appendChild(li);
+    });
+    renderLogs(kind, startOfToday());
 }
 
 // ---------- To try ----------
@@ -755,6 +951,12 @@ async function fetchTries() {
         state.tries = tries;
         render();
     }
+}
+
+async function addTry(title) {
+    // The kind is chosen in the panel, so it only applies to things added there
+    const kind = openPanelName() === 'try' ? state.tryKind : null;
+    if (await api('POST', '/tries', { title, kind, created: localDateString(new Date()) })) fetchTries();
 }
 
 async function updateTry(id, changes) {
@@ -816,6 +1018,32 @@ function tryEditActions(item, nameElement) {
     return fragment;
 }
 
+// On the sheet: what is waiting, newest first, each with its Done button
+function renderTryList() {
+    const open = state.tries.filter(item => !item.done).sort((a, b) => b.id - a.id);
+    const list = document.getElementById('try-list');
+    list.innerHTML = '';
+    if (open.length === 0) list.appendChild(el('li', 'empty', 'Nothing waiting. Add something to try.'));
+    open.forEach(item => {
+        const li = el('li', 'task');
+        const name = el('span', 'name', item.title);
+        name.title = item.title;
+        li.append(name, el('span', 'label', tryKindLabel(item.kind) || ''), doneButton(item));
+        list.appendChild(li);
+    });
+}
+
+// Marking it done opens its rating and note straight away
+function doneButton(item) {
+    const button = textButton('Done', 'box-button', () => {
+        state.openTry = item.id;
+        updateTry(item.id, { done: localDateString(new Date()) });
+        openPanel('try');
+    });
+    button.setAttribute('aria-label', `${item.title}: done`);
+    return button;
+}
+
 function renderTry() {
     const shown = state.tries.filter(item => state.tryFilter === 'all' || item.kind === state.tryFilter);
     // Newest additions first; most recently done first
@@ -823,11 +1051,7 @@ function renderTry() {
     const done = shown.filter(item => item.done).sort((a, b) => b.done.localeCompare(a.done) || b.id - a.id);
 
     const waiting = state.tries.filter(item => !item.done).length;
-    const tally = document.getElementById('try-tally');
-    tally.innerHTML = '';
-    tally.appendChild(el('span', 'count', String(waiting)));
-    tally.appendChild(el('span', 'total', 'to try'));
-    tally.setAttribute('aria-label', `${waiting} to try`);
+    document.getElementById('try-tally').textContent = `${waiting} to try`;
 
     fillChoices(document.getElementById('try-kind'), TRY_KINDS, state.tryKind, 'radio', (kind) => {
         state.tryKind = state.tryKind === kind ? null : kind;
@@ -842,7 +1066,7 @@ function renderTry() {
             renderTry();
         });
 
-    const openList = document.getElementById('try-list');
+    const openList = document.getElementById('try-edit');
     openList.innerHTML = '';
     if (open.length === 0) {
         openList.appendChild(el('li', 'empty', state.tryFilter === 'all'
@@ -856,11 +1080,7 @@ function renderTry() {
         body.appendChild(name);
         body.appendChild(tryCaption(item, item.created ? `Added ${shortDate(parseLocalDate(item.created))}` : ''));
         row.appendChild(body);
-        // Marking it done opens its rating and note straight away
-        row.appendChild(textButton('Done', 'box-button', () => {
-            state.openTry = item.id;
-            updateTry(item.id, { done: localDateString(new Date()) });
-        }));
+        row.appendChild(doneButton(item));
         li.appendChild(row);
         li.appendChild(tryEditActions(item, name));
         openList.appendChild(li);
@@ -887,7 +1107,7 @@ function renderTry() {
         body.appendChild(tryCaption(item, `Done ${shortDate(parseLocalDate(item.done))}${rated}`));
         if (item.note && !editing) body.appendChild(el('p', 'said', item.note));
         row.appendChild(body);
-        row.appendChild(textButton(editing ? 'Close' : (item.rating || item.note ? 'Change' : 'Rate it'), 'text-button', () => {
+        row.appendChild(textButton(editing ? 'Close' : (item.rating || item.note ? 'Change' : 'Rate it'), 'box-button', () => {
             state.openTry = editing ? null : item.id;
             renderTry();
         }));
@@ -918,7 +1138,7 @@ function renderTry() {
             requestAnimationFrame(fit);
 
             const more = el('div', 'choice-row');
-            more.appendChild(textButton('Not done after all', 'text-button', () => {
+            more.appendChild(textButton('Not done after all', 'box-button', () => {
                 state.openTry = null;
                 updateTry(item.id, { done: null });
             }));
@@ -945,7 +1165,7 @@ function renderFigures(summary) {
 
     const best = summary.weekdays.filter(w => w.rate !== null).sort((a, b) => b.rate - a.rate)[0];
     add('Completion', formatPercent(summary.rate),
-        summary.change === null ? 'nothing earlier to compare' : `${formatChange(summary.change)} on the period before`);
+        summary.change === null ? 'nothing earlier to compare' : formatChange(summary.change));
     add('Check-offs', String(summary.done), `of ${summary.active} possible`);
     add('Perfect days', String(summary.perfectDays), `of ${pluralDays(summary.countedDays)}`);
     add('Best weekday', best && best.done > 0 ? best.name : '—',
@@ -960,7 +1180,6 @@ function renderChart(summary) {
     // Group into weeks when there are too many days, or the screen is too narrow, for a readable bar per day
     const weekly = summary.daily.length > MAX_DAILY_BARS || (width - left) / summary.daily.length < MIN_BAR_SLOT;
     const points = weekly ? weeklySeries(summary.daily) : summary.daily;
-    document.getElementById('chart-unit').textContent = weekly ? 'Share of habits done, per week' : 'Share of habits done, per day';
     const top = 6;
     const plotHeight = 150;
     const height = top + plotHeight + 30;
@@ -1152,26 +1371,7 @@ function ratingLabel(value) {
     return rating ? rating.label : 'Not rated';
 }
 
-function renderRatings(summary, today) {
-    const fromString = localDateString(summary.range.from);
-    const lastString = localDateString(summary.range.to);
-    const inRange = Object.keys(state.days).filter(d => d >= fromString && d <= lastString).sort();
-
-    // The legend doubles as the count of each rating in the period
-    const legend = document.getElementById('rating-legend');
-    legend.innerHTML = '';
-    [...RATINGS].reverse().forEach(({ value, label }) => {
-        const item = document.createElement('span');
-        item.appendChild(ratingMark(value));
-        item.appendChild(document.createTextNode(label));
-        item.appendChild(el('b', '', String(inRange.filter(d => state.days[d].rating === value).length)));
-        legend.appendChild(item);
-    });
-    const unrated = el('span');
-    unrated.appendChild(document.createTextNode('Not rated'));
-    unrated.appendChild(el('b', '', String(summary.range.days - inRange.filter(d => state.days[d].rating).length)));
-    legend.appendChild(unrated);
-
+function renderRatingCalendar(summary, today) {
     const calendar = document.getElementById('rating-calendar');
     calendar.innerHTML = '';
     calendar.appendChild(renderCalendar(summary.range, today, calendar.clientWidth || 700, (date, dateString) => {
@@ -1179,19 +1379,48 @@ function renderRatings(summary, today) {
         return { level: rating, tip: `${shortDate(date)} · ${ratingLabel(rating).toLowerCase()}` };
     }));
     calendar.scrollLeft = calendar.scrollWidth;
+}
 
-    // What was written, newest first
+// Days in the period with a note, newest first
+function writtenDays(summary) {
+    const from = localDateString(summary.range.from);
+    const to = localDateString(summary.range.to);
+    return Object.keys(state.days).filter(d => d >= from && d <= to && state.days[d].note).sort().reverse();
+}
+
+function noteWhen(dateString) {
+    const entry = state.days[dateString];
+    const when = el('div', 'when');
+    if (entry.rating) when.appendChild(ratingMark(entry.rating));
+    when.appendChild(el('span', 'label', `${shortDate(parseLocalDate(dateString))} · ${ratingLabel(entry.rating)}`));
+    return when;
+}
+
+// On the sheet: the latest few notes, a line each
+function renderRecentNotes(summary) {
+    const container = document.getElementById('recent-notes');
+    container.innerHTML = '';
+    const written = writtenDays(summary);
+    if (written.length === 0) container.appendChild(el('p', 'empty', 'Nothing written in this period.'));
+    written.slice(0, 3).forEach(dateString => {
+        const row = el('div', 'note');
+        row.append(noteWhen(dateString), el('div', 'text', state.days[dateString].note));
+        container.appendChild(row);
+    });
+}
+
+function renderNotes(summary) {
     const notes = document.getElementById('notes');
     notes.innerHTML = '';
-    const written = inRange.filter(d => state.days[d].note).reverse();
+    const written = writtenDays(summary);
     written.slice(0, MAX_NOTES_SHOWN).forEach(dateString => {
-        const entry = state.days[dateString];
         const row = el('div', 'note');
-        const when = el('div', 'when');
-        if (entry.rating) when.appendChild(ratingMark(entry.rating));
-        when.appendChild(el('span', 'label', `${shortDate(parseLocalDate(dateString))} · ${ratingLabel(entry.rating)}`));
-        row.appendChild(when);
-        row.appendChild(el('div', 'text', entry.note));
+        const when = noteWhen(dateString);
+        when.appendChild(textButton('Change', 'box-button', () => {
+            closePanels();
+            showDay(parseLocalDate(dateString));
+        }));
+        row.append(when, el('div', 'text', state.days[dateString].note));
         notes.appendChild(row);
     });
     if (written.length === 0) {
@@ -1234,7 +1463,7 @@ function renderAreas(summary) {
     const rated = named.filter(group => group.rate !== null).sort((a, b) => a.rate - b.rate);
     const sentences = [];
     if (empty.length === named.length) {
-        sentences.push('No habit has an area yet. Press Edit habits on the Today page to give each one an area.');
+        sentences.push('No habit has an area yet. Press Edit habits to give each one an area.');
     } else {
         if (empty.length) {
             const list = empty.length === 1 ? empty[0] : `${empty.slice(0, -1).join(', ')} or ${empty[empty.length - 1]}`;
@@ -1306,75 +1535,178 @@ function renderLogs(kind, today) {
 }
 
 function renderRecord() {
-    const today = startOfToday();
-    const summary = recordSummary(state.habits, state.period, today, Object.keys(state.days));
-
-    document.getElementById('record-title').textContent = PERIOD_TITLES[state.period];
+    const { summary } = shown;
+    const toggle = document.getElementById('record-toggle');
+    document.getElementById('record-title').textContent = `Record: ${PERIOD_TITLES[state.period].toLowerCase()}`;
+    toggle.setAttribute('aria-expanded', String(state.recordOpen));
     document.getElementById('record-range').textContent = summary.range.days === 1
-        ? longDate(today)
+        ? longDate(summary.range.to)
         : `${longDate(summary.range.from)} to ${longDate(summary.range.to)}`;
     document.querySelectorAll('#periods button').forEach(button =>
         button.setAttribute('aria-pressed', String(button.dataset.period === state.period)));
-    document.querySelectorAll('#sorts button').forEach(button => {
-        const active = button.dataset.sort === state.sort.key;
-        button.setAttribute('aria-pressed', String(active));
-        button.textContent = SORT_LABELS[button.dataset.sort] + (active ? (state.sort.descending ? ' ↓' : ' ↑') : '');
-    });
-
     renderFigures(summary);
-    renderRatings(summary, today);
-    renderChart(summary);
     renderWeekdays(summary);
     renderAreas(summary);
-    renderEntries(summary, today);
-    renderNewThings(summary);
-    renderLogs('task', today);
-    renderLogs('person', today);
+    renderRecentNotes(summary);
 }
+
+// ---------- panels ----------
+// Editing and the longer records open in a <dialog> beside the sheet.
+
+const PANELS = {
+    habits: () => renderHabitPanel(),
+    people: () => renderSincePanel('person'),
+    tasks: () => renderSincePanel('task'),
+    try: () => renderTry(),
+    notes: () => renderNotes(shown.summary),
+    record: () => {
+        renderRatingCalendar(shown.summary, shown.today);
+        renderChart(shown.summary);
+        renderEntries(shown.summary, shown.today);
+        renderNewThings(shown.summary);
+    },
+};
+
+function openPanelName() {
+    const open = document.querySelector('dialog[open]');
+    return open ? open.id.replace('panel-', '') : null;
+}
+
+function renderPanel() {
+    const name = openPanelName();
+    if (!name) return;
+    document.querySelectorAll('.period-label').forEach(label => { label.textContent = PERIOD_TITLES[state.period]; });
+    PANELS[name]();
+}
+
+// Errors and hover details have to be inside an open dialog to be seen above it
+function openPanel(name) {
+    closePanels();
+    const panel = document.getElementById(`panel-${name}`);
+    panel.showModal();
+    panel.querySelector('.panel-head').after(document.getElementById('error'));
+    panel.appendChild(document.getElementById('tip'));
+    renderPanel();
+    panel.scrollTop = 0;
+}
+
+function closePanels() {
+    document.querySelectorAll('dialog[open]').forEach(panel => panel.close());
+}
+
+document.querySelectorAll('dialog.panel').forEach(panel => {
+    panel.querySelector('.panel-close').addEventListener('click', () => panel.close());
+    // A press outside the panel lands on the dialog itself
+    panel.addEventListener('click', (e) => { if (e.target === panel) panel.close(); });
+    panel.addEventListener('close', () => {
+        if (openPanelName()) return;
+        document.querySelector('.masthead').after(document.getElementById('error'));
+        document.body.appendChild(document.getElementById('tip'));
+        document.getElementById('tip').hidden = true;
+        state.openTry = null;
+        showError('');
+        fitSheet();
+    });
+});
+
+document.querySelectorAll('[data-open]').forEach(button =>
+    button.addEventListener('click', () => openPanel(button.dataset.open)));
 
 // ---------- page ----------
 
-function currentView() {
-    if (location.hash === '#/record') return 'record';
-    if (location.hash === '#/try') return 'try';
-    return 'today';
-}
-
 function render() {
-    const view = currentView();
-    document.getElementById('view-today').hidden = view !== 'today';
-    document.getElementById('view-record').hidden = view !== 'record';
-    document.getElementById('view-try').hidden = view !== 'try';
-    document.querySelectorAll('.masthead a').forEach(link => {
-        if (link.dataset.view === view) link.setAttribute('aria-current', 'page');
-        else link.removeAttribute('aria-current');
-    });
-    if (view === 'today') renderToday();
-    else if (view === 'try') renderTry();
-    else renderRecord();
-    fitToday();
+    renderToday();
+    renderTryList();
+    renderRecord();
+    renderPanel();
+    fitSheet();
 }
 
-// ---------- fitting Today on one screen ----------
-// On wide screens the stylesheet lays Today out in columns. If it still runs past the bottom of
-// the window, step the density down (.fit-1, then .fit-2) and stop at the first step that fits.
+// ---------- fitting the page on one screen ----------
+// From 760px wide the whole page should be taken in without scrolling. The stylesheet sizes
+// everything from --s. This picks the largest --s that fits. If even the smallest doesn't, long
+// lists are cut short ("3 more") and the add boxes give way (they are also in each Edit panel); then the
+// record is folded away, then the summary rows of the ledger, and only then are habits left out.
 
-const wideScreen = window.matchMedia('(min-width: 1250px)');
+const oneScreen = window.matchMedia('(min-width: 760px)');
+const MAX_SCALE = 1.35;
+const MIN_SCALE = 0.75;
+const FIT_STEPS = [
+    {}, { rows: 6 }, { rows: 5 }, { rows: 4 }, { rows: 4, tight: true }, { rows: 3, tight: true }, { rows: 4, fold: true }, { rows: 3, fold: true }, { rows: 3, fold: true, tight: true },
+    { rows: 2, fold: true, tight: true }, { rows: 1, fold: true, tight: true }, { rows: 1, fold: true, tight: true, bare: true },
+    ...[12, 10, 8, 6, 5, 4, 3].map(habits => ({ rows: 1, fold: true, tight: true, bare: true, habits })),
+];
 
-function fitToday() {
-    const view = document.getElementById('view-today');
-    view.classList.remove('fit-1', 'fit-2');
-    if (!wideScreen.matches || view.hidden) return;
-    for (const step of ['fit-1', 'fit-2']) {
-        if (document.documentElement.scrollHeight <= window.innerHeight) break;
-        view.classList.add(step);
+// Show at most `limit` rows of a list; the button after it says how many are left out
+function limitRows(list, button, limit, label) {
+    const rows = [...list.children];
+    const keep = rows.length > limit ? limit : rows.length;
+    rows.forEach((row, i) => { row.hidden = i >= keep; });
+    button.hidden = keep === rows.length && !button.dataset.less;
+    if (!button.hidden) button.textContent = label(rows.length - keep);
+}
+
+function applyFit({ rows = Infinity, fold = false, tight = false, bare = false, habits = Infinity }, scale) {
+    const sheet = document.getElementById('sheet');
+    sheet.style.setProperty('--s', scale);
+    document.querySelectorAll('[data-more]').forEach(button =>
+        limitRows(document.getElementById(button.dataset.more), button, rows, left => `${left} more`));
+    const more = document.getElementById('habits-more');
+    more.dataset.less = state.allHabits ? 'yes' : '';
+    limitRows(document.getElementById('habit-list'), more, state.allHabits ? Infinity : habits,
+        left => (state.allHabits ? 'Show fewer habits' : `Show ${left} more ${left === 1 ? 'habit' : 'habits'}`));
+    sheet.classList.toggle('all-habits', state.allHabits);
+    sheet.classList.toggle('tight', tight);
+    sheet.classList.toggle('bare', bare);
+    sheet.classList.toggle('folded', fold || !state.recordOpen);
+    document.getElementById('record-toggle').setAttribute('aria-expanded', String(!fold && state.recordOpen));
+}
+
+function fitSheet() {
+    if (!oneScreen.matches) {
+        state.allHabits = false;
+        applyFit({}, 1);
+        fitNote();
+        return;
     }
     fitNote();
+    const page = document.documentElement;
+    const fits = (step, scale) => {
+        applyFit(step, scale);
+        return page.scrollHeight <= page.clientHeight;
+    };
+    const step = FIT_STEPS.find(candidate => fits(candidate, MIN_SCALE)) || FIT_STEPS[FIT_STEPS.length - 1];
+    // Every habit asked for: the sections below are put away, and the list may be longer than the screen
+    let low = MIN_SCALE;
+    let high = MAX_SCALE;
+    if (fits(step, high)) return;
+    for (let i = 0; i < 6; i++) {
+        const middle = (low + high) / 2;
+        if (fits(step, middle)) low = middle;
+        else high = middle;
+    }
+    applyFit(step, low);
 }
 
+document.getElementById('habits-more').addEventListener('click', () => {
+    state.allHabits = !state.allHabits;
+    fitSheet();
+});
+
+document.getElementById('record-toggle').addEventListener('click', () => {
+    const folded = document.getElementById('sheet').classList.contains('folded');
+    // Folded only because there is no room: the full record is the way to see it
+    if (folded && state.recordOpen) {
+        openPanel('record');
+        return;
+    }
+    state.recordOpen = folded;
+    saveSetting('recordOpen', state.recordOpen);
+    fitSheet();
+});
+
 // ---------- reordering sections ----------
-// Today and Record are made of .block sections. In edit mode each heading gets Section up / down
-// buttons; the order is remembered on this device.
+// Each row of sections can be rearranged. Arrange gives each heading Move buttons; the order is remembered on this device.
 
 const BLOCK_ORDERS = { 'today-blocks': 'todayOrder', 'record-blocks': 'recordOrder' };
 
@@ -1403,7 +1735,7 @@ function moveBlock(containerId, block, direction) {
     [order[from], order[to]] = [order[to], order[from]];
     saveSetting(BLOCK_ORDERS[containerId], order);
     applyBlockOrder(containerId);
-    fitToday();
+    fitSheet();
 }
 
 Object.keys(BLOCK_ORDERS).forEach(containerId => {
@@ -1411,7 +1743,7 @@ Object.keys(BLOCK_ORDERS).forEach(containerId => {
         const head = block.querySelector('.section-head');
         const title = head.querySelector('h2').textContent;
         const moves = el('span', 'moves');
-        [[-1, 'Section ↑', 'up'], [1, 'Section ↓', 'down']].forEach(([direction, label, word]) => {
+        [[-1, '← Move', 'up'], [1, 'Move →', 'down']].forEach(([direction, label, word]) => {
             const button = textButton(label, 'text-button', () => moveBlock(containerId, block, direction));
             button.dataset.move = String(direction);
             button.setAttribute('aria-label', `Move the ${title} section ${word}`);
@@ -1426,41 +1758,21 @@ Object.keys(BLOCK_ORDERS).forEach(containerId => {
     applyBlockOrder(containerId);
 });
 
-document.getElementById('habit-form').addEventListener('submit', (e) => {
+// Every add box works the same, on the sheet and in the panels
+const ADDERS = {
+    habit: addHabit,
+    task: (name) => addTask(name, 'task'),
+    person: (name) => addTask(name, 'person'),
+    try: addTry,
+};
+document.querySelectorAll('[data-add]').forEach(form => form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const habitInput = document.getElementById('habit-input').value.trim();
-    if (habitInput) {
-        addHabit(habitInput);
-        document.getElementById('habit-input').value = '';
-    }
-});
-
-document.getElementById('task-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const taskInput = document.getElementById('task-input').value.trim();
-    if (taskInput) {
-        addTask(taskInput, 'task');
-        document.getElementById('task-input').value = '';
-    }
-});
-
-document.getElementById('try-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = document.getElementById('try-input');
-    const title = input.value.trim();
-    if (!title) return;
+    const input = form.querySelector('input');
+    const text = input.value.trim();
+    if (!text) return;
     input.value = '';
-    if (await api('POST', '/tries', { title, kind: state.tryKind, created: localDateString(new Date()) })) fetchTries();
-});
-
-document.getElementById('person-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const personInput = document.getElementById('person-input').value.trim();
-    if (personInput) {
-        addTask(personInput, 'person');
-        document.getElementById('person-input').value = '';
-    }
-});
+    ADDERS[form.dataset.add](text);
+}));
 
 document.getElementById('day-prev').addEventListener('click', () => showDay(addDays(state.day, -1)));
 document.getElementById('day-next').addEventListener('click', () => {
@@ -1477,16 +1789,18 @@ window.addEventListener('pagehide', () => {
         body: JSON.stringify({ note: document.getElementById('day-note').value }) });
 });
 
-// Either Edit button turns editing on for both lists: reordering, renaming and deleting
-document.querySelectorAll('.edit-toggle').forEach(toggle => {
-    toggle.addEventListener('click', () => {
-        const editing = document.body.classList.toggle('editing');
-        document.querySelectorAll('.edit-toggle').forEach(button => {
-            button.setAttribute('aria-pressed', String(editing));
-            button.textContent = editing ? 'Done editing' : button.dataset.label;
-        });
-        fitToday();
-    });
+document.getElementById('arrange').addEventListener('click', () => {
+    const arranging = document.body.classList.toggle('arranging');
+    const button = document.getElementById('arrange');
+    button.setAttribute('aria-pressed', String(arranging));
+    button.textContent = arranging ? 'Done arranging' : 'Arrange';
+    fitSheet();
+});
+
+// Pressing a day in the ledger puts that day on screen
+document.getElementById('ledger').addEventListener('click', (e) => {
+    const cell = e.target.closest('[data-day]');
+    if (cell) showDay(parseLocalDate(cell.dataset.day));
 });
 
 document.getElementById('periods').addEventListener('click', (e) => {
@@ -1497,14 +1811,15 @@ document.getElementById('periods').addEventListener('click', (e) => {
     render();
 });
 
-document.getElementById('sorts').addEventListener('click', (e) => {
+document.querySelector('.ledger-head').addEventListener('click', (e) => {
     const key = e.target.dataset.sort;
     if (!key) return;
-    // Clicking the current sort flips it; a new one starts highest-first (A to Z for names)
-    state.sort = key === state.sort.key
-        ? { key, descending: !state.sort.descending }
-        : { key, descending: key !== 'name' };
-    saveSetting('sort', state.sort);
+    // First press sorts (highest first, A to Z for names), the second flips it, the third goes back to your own order
+    const first = key !== 'name';
+    if (!state.sort || state.sort.key !== key) state.sort = { key, descending: first };
+    else if (state.sort.descending === first) state.sort = { key, descending: !first };
+    else state.sort = null;
+    saveSetting('ledgerSort', state.sort);
     render();
 });
 
@@ -1536,17 +1851,19 @@ document.getElementById('theme-toggle').addEventListener('click', () => {
 systemDark.addEventListener('change', renderThemeToggle);
 renderThemeToggle();
 
-window.addEventListener('hashchange', async () => {
-    await flushNote();
-    render();
-});
+// Old bookmarks to the pages this one replaced
+const OLD_PAGES = { '#/record': 'record', '#/try': 'try' };
 
 let resizeTimer = null;
 window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-        if (currentView() === 'record') render();
-        else fitToday();
+        // A phone keyboard opening also resizes the window; don't redraw under someone typing
+        if (/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox') {
+            fitSheet();
+            return;
+        }
+        render();
     }, 150);
 });
 
@@ -1573,6 +1890,9 @@ fetchHabits();
 fetchTasks();
 fetchDays();
 fetchTries();
+if (OLD_PAGES[location.hash]) openPanel(OLD_PAGES[location.hash]);
+// Text takes up different room once the real fonts arrive
+document.fonts.ready.then(fitSheet);
 
 // A page left open overnight moves on to the new day by itself
 setInterval(() => {

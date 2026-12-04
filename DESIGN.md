@@ -39,25 +39,36 @@ Rules that follow from this:
 - Dark mode is not an inversion: each colour has its own chosen dark value. The dark values appear twice in the stylesheet (device preference, and the toggle). Change both.
 - Before changing `--primary` or the rating colours, check them for colour-blind separation against each other and against both grounds. The current set was checked with the validator in the `dataviz` skill.
 
+## What can be changed, and what is a record
+
+The owner asked to be able to tell these apart at a glance. One rule, stated in the key at the top of the page:
+
+- **Outlined in ink: press or type here.** Ticks, buttons, text boxes, the rating. Edit buttons also carry the pencil (`.pen`).
+- **Flat: just a record.** Squares, bars and figures have no outline. Record headings are muted on a hairline; the others are blue on an ink rule.
+- The outlined column in the ledger is the day the ticks change.
+- Underlined text opens more of the same (`.more`, `.link`).
+
+Never outline a record, and never leave something that changes data without an outline.
+
 ## Type
 
 | Use | Face | Size | Notes |
 | --- | --- | --- | --- |
-| Headline (the date, the period) | Fraunces 380 | `clamp(44px, 11vw, 84px)` | Tight leading and tracking. One part may be italic and blue. |
-| Section heading | Fraunces 400 italic | 26px | Blue. Sits on an ink rule. |
-| Names (habits, tasks) | Fraunces | 22 to 30px | Ink. |
-| Figures | Fraunces 380 | 30 to 44px | Ink. |
-| Body, notes, inputs | Fraunces | 18px | Placeholders are italic and muted. |
-| Labels, buttons, captions, chart text | IBM Plex Mono 500 | 11px (9 to 10px inside charts) | Uppercase, letter-spaced `0.12em`, muted unless it is a control. |
+| Headline (the date) | Fraunces 380 | 38px x `--s` | One part may be italic and blue. |
+| Section heading | Fraunces 400 italic | 22px x `--s`, never under 16px | Blue on an ink rule, or muted on a hairline in the record. |
+| Names (habits, tasks) | Fraunces | 20px x `--s`, never under 16px | Ink. |
+| Figures | Fraunces 380 | 15 to 44px x `--s` | Ink. |
+| Body, notes, inputs | Fraunces | 16px | Placeholders are italic and muted. |
+| Labels, buttons, captions, chart text | IBM Plex Mono 500 | 11px (9 to 10px inside charts) | Uppercase, letter-spaced `0.1em`, muted unless it is a control. |
 
-Do not add sizes between these, except in the two density steps described under Layout. Inputs must stay at 16px or more or phones zoom the page on focus.
+Do not add sizes between these. Inputs must stay at 16px or more or phones zoom the page on focus.
 
 ## Layout
 
-- Record, To try and every page on a narrow screen: one column, 760px at most, centred. Sections are separated by space (64px above a section heading) and a rule, not by boxes.
-- **Today on a wide screen (1250px and up) must fit in the window without scrolling.** The date, count and day buttons sit in a narrow column on the left; the sections flow into two columns beside it, in the owner's chosen order, with a hairline between the columns. This is still the ledger: no boxes, just columns and rules.
-- When Today would still run past the bottom of the window, `fitToday()` steps the density down and stops at the first step that fits. `.fit-1` tightens rows and headings. `.fit-2` also hides the habit captions, row numbers and week dots, and hides the add boxes until an Edit button is pressed. These two steps are the only place type goes below the scale above; names never go under 18px and ticks never under 30px. Anything added to Today needs a rule in each step, and `tests/e2e/fit.py` checks the common laptop and desktop sizes.
-- Today and Record are made of `.block` sections that the owner can reorder (Section ↑ / ↓ in each heading during edit mode; the order is kept per device). A new section must be a `.block` with a `data-section` name and a `.section-head`, so it can be moved like the rest. Never assume a section's position.
+- **Everything is on one sheet, with no tabs, and from 760px wide it must fit the window without scrolling.** Sizes are multiples of `--s`, which `fitSheet()` sets. Give every new size on the sheet a `calc(... * var(--s))`, with a floor for anything read or pressed: names 16px, ticks 24px, inputs 16px.
+- When the smallest scale still doesn't fit, lists shorten and say how many are left out, then add boxes go, then the record folds. Habits are the last thing cut. Nothing is ever cut silently. `tests/e2e/fit.py` checks the common sizes and every period.
+- Top to bottom: the day, the ledger, what to fill in, the record. Sections within a row can be arranged by the owner, so never assume a section's position. A new section must be a `.block` with a `data-section` name and a `.section-head`.
+- Panels are `<dialog class="panel">`, full height on the right, opened by an ink rule. They hold editing and long records, and may scroll. The sheet stays visible behind them.
 - Rules: 1px ink opens a section or frames a control; 1px `--rule` separates rows. Nothing else draws a line.
 - Corners are square. Controls are outlined in 1px ink.
 - Lists are rows between hairlines with the name on the left and the action or figure on the right.
@@ -67,24 +78,25 @@ Do not add sizes between these, except in the two density steps described under 
 Use these classes before inventing a new control.
 
 - `.label` — the small uppercase mono caption.
-- `.text-button` — a plain uppercase text action (Add, Rename, Previous day). `.text-button.danger` for Delete.
-- `.box-button` — an outlined action that needs more weight (Done today, Undo).
+- `.box-button` — any action that changes something or moves the day (Done, Add, Rename). `.box-button.danger` for Delete.
+- `.text-button` — a quiet action that changes nothing. Add `.link` when it opens more.
+- `.cells` — a ledger row of days; fill it with `fillCells()`. Use it for anything shown per day on the sheet.
 - Segmented control — a row of joined outlined buttons with the chosen one filled blue (`.periods`, `.rating`, `.area-choice`). Use for a choice among two to five options. Where "none" is allowed, pressing the chosen one again clears it; do not add a "None" segment. Do not use a `<select>`: it cannot be styled to match and zooms the page on phones.
 - `.sorts` — a row of plain text choices with the chosen one underlined in blue; it wraps on narrow screens. Use it where a segmented control would be too wide for a phone (sort order, filters, kinds). Build it with `fillChoices()`.
 - `fillRating()` — fills a `.rating` element with the Bad / Okay / Good buttons. Anything that gets rated uses this, with the same three levels.
 - `.weekday` rows inside `.weekdays` — label, track, percentage. Use for any short list of shares (weekdays, areas); add `.wide` for longer labels.
 - `.section-head` — italic blue heading on an ink rule, with an optional control or label on the right.
-- `.rows` — a list separated by hairlines. `.actions` under a row holds its edit-mode buttons.
-- `.add` — an underlined text input with a text button, for adding to a list.
+- `.rows` — a list separated by hairlines. `.actions` under a row in a panel holds its edit buttons.
+- `.add` — an outlined text input joined to its button, for adding to a list.
 - `.track` — a thin horizontal bar for a share of 100%.
-- `renderCalendar()` in `script.js` — the strip or week grid of day squares. Use it for anything shown per day.
+- `renderCalendar()` in `script.js` — the strip or week grid of day squares. Used in the full record.
 - `[data-tip]` — any element with this attribute gets the hover tooltip.
 
 ## Behaviour
 
-- **Today is the home page** and ticking is its main job: the whole habit row is the target, the tick box is 44px, and it responds instantly (the save follows).
+- **Ticking is the page's main job**: the name and the box are both targets (44px on phones), and it responds instantly (the save follows).
 - **Nothing destructive happens on one press.** Delete asks for a second press within four seconds. Actions that are easy to trigger by accident get an Undo (tasks).
-- **Editing is a mode.** Reordering, renaming and deleting are hidden until an Edit button is pressed, so the everyday page stays clean. Every list must have its Edit button right beside it: a user who cannot find Delete will conclude it does not exist.
+- **Editing happens in a panel.** Reordering, renaming and deleting stay off the sheet. Every list must have its Edit button right beside it: a user who cannot find Delete will conclude it does not exist.
 - **Text saves itself.** No Save buttons. Show a quiet status ("Saving…", "Saved") and never overwrite a box someone is typing in.
 - **Errors appear in the banner at the top** using the server's own message. Never fail silently.
 - **Remember view choices on the device** (period, sort, theme) with `saveSetting`.
@@ -103,8 +115,8 @@ Use these classes before inventing a new control.
 
 - Phones scroll down; fitting on one screen applies to wide screens only.
 - Must work from 320px wide with no sideways scrolling. Only a calendar may scroll sideways, inside its own strip.
-- Anything tappable is at least 40px tall on a phone (the `pointer: coarse` / `max-width: 560px` block).
-- The index numbers and week dots on habit rows are hidden on phones; rows become name plus tick.
+- Anything tappable is at least 40px tall on a phone (the `pointer: coarse` / `max-width: 759px` block; ledger ticks on a small touch tablet may shrink to 24px so the page still fits).
+- On phones a habit's days sit under its name and tick; change, streak and best are hidden.
 
 ## Accessibility
 

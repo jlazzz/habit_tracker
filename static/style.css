@@ -78,6 +78,10 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
+/* Every size on the sheet is a multiple of --s, which script.js sets so the page fills the window
+   without scrolling. Text has a floor so it stays readable at the smallest scale. */
+#sheet { --s: 1; --body: max(15px, calc(18px * var(--s))); --name: max(16px, calc(20px * var(--s))); --gap: calc(14px * var(--s)); --tick: max(24px, calc(32px * var(--s))); }
+
 body {
     margin: 0;
     border-top: 5px solid var(--primary);
@@ -90,18 +94,14 @@ body {
     -webkit-font-smoothing: antialiased;
 }
 
-.page {
-    max-width: 760px;
-    margin: 0 auto;
-    padding: 28px 24px 96px;
-}
+.page { max-width: 1900px; margin: 0 auto; padding: 10px 24px; cursor: default; }
 
 /* Small uppercase labels, set in mono */
-.label, button, .masthead, th {
+.label, button, .masthead, .key {
     font-family: var(--mono);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.12em;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
 }
 .label { color: var(--muted); margin: 0; }
@@ -115,138 +115,166 @@ button {
     cursor: pointer;
 }
 button:disabled { color: var(--muted); opacity: 0.45; cursor: default; }
-button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within .tick {
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, .habit input:focus-visible ~ .tick {
     outline: 2px solid var(--accent);
-    outline-offset: 3px;
+    outline-offset: 2px;
 }
 
-.text-button { padding: 6px 0; border-bottom: 1px solid transparent; }
+.text-button { padding: 4px 0; border-bottom: 1px solid transparent; white-space: nowrap; }
 .text-button:hover:not(:disabled) { border-bottom-color: currentColor; }
-.text-button.danger { color: var(--accent); }
-.box-button { border: 1px solid var(--ink); padding: 9px 12px; white-space: nowrap; }
-.box-button:hover { background: var(--primary); border-color: var(--primary); color: var(--paper); }
+.text-button.link, .more { text-decoration: underline 1px; text-underline-offset: 4px; }
+.box-button { border: 1px solid var(--ink); padding: max(3px, calc(6px * var(--s, 1))) 10px; white-space: nowrap; }
+.box-button:hover:not(:disabled) { background: var(--primary); border-color: var(--primary); color: var(--paper); }
+.box-button.danger { color: var(--accent); border-color: var(--accent); }
+.box-button.danger:hover { background: var(--accent); color: var(--paper); }
+.section-head .box-button, .periods button { line-height: 1.2; }
+.section-head .edit-open { padding: 3px 8px; }
+.edit-open { display: inline-flex; align-items: center; gap: 6px; }
+.pen { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; }
 
 /* Masthead */
-.masthead {
-    gap: 12px;
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--ink);
-}
-.masthead nav { display: flex; gap: 22px; align-items: baseline; }
-.masthead span, .masthead a, #theme-toggle { white-space: nowrap; }
-#theme-toggle { color: var(--muted); display: inline-flex; align-items: center; gap: 7px; padding-bottom: 14px; margin-bottom: -15px; }
-#theme-toggle:hover { color: var(--ink); }
+.masthead { display: flex; justify-content: space-between; align-items: center; gap: 8px 20px; padding-bottom: 8px; border-bottom: 1px solid var(--ink); }
+.masthead nav { display: flex; gap: 22px; align-items: center; }
+.masthead > span, .masthead button { white-space: nowrap; }
+.masthead nav button { color: var(--muted); }
+.masthead nav button:hover, #arrange[aria-pressed="true"] { color: var(--ink); }
+#theme-toggle { display: inline-flex; align-items: center; gap: 7px; }
 /* Half-filled disc: the usual sign for a light/dark switch */
 #theme-toggle::before { content: ""; width: 9px; height: 9px; border-radius: 50%; border: 1px solid currentColor; background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
-.masthead a { color: var(--muted); text-decoration: none; padding-bottom: 14px; margin-bottom: -15px; border-bottom: 3px solid transparent; }
-.masthead a:hover { color: var(--ink); }
-.masthead a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--primary); }
 
-#error {
-    margin: 20px 0 0;
-    padding: 10px 14px;
-    border-left: 3px solid var(--accent);
-    background: var(--faint);
-    font-size: 16px;
-}
+/* The key: outlined things can be changed, flat things are a record */
+.key { display: flex; flex-wrap: wrap; gap: 2px 22px; margin: 0; color: var(--muted); }
+.key span { display: inline-flex; align-items: center; gap: 8px; }
+.key i { width: 11px; height: 11px; flex: none; }
+.key-edit { border: 1.5px solid var(--ink); }
+.key-record { background: var(--rule); }
 
-/* Headline block shared by both views */
-.headline {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    gap: 24px;
-    margin-top: 44px;
-}
-.headline h1 {
-    margin: 8px 0 0;
-    font-size: clamp(44px, 11vw, 84px);
-    font-weight: 380;
-    line-height: 0.95;
-    letter-spacing: -0.025em;
-}
-.headline h1 em { color: var(--primary); font-weight: 300; font-variation-settings: "SOFT" 0, "WONK" 1; }
-.past .headline .label { color: var(--accent); }
+#error { margin: 10px 0 0; padding: 8px 14px; border-left: 3px solid var(--accent); background: var(--faint); font-size: 16px; }
 
+/* The day on screen */
+.dayhead { display: grid; grid-template-columns: 1fr auto auto; align-items: end; gap: 4px 30px; margin-top: var(--gap); }
+.dayhead h1 { margin: 0; font-size: calc(38px * var(--s)); font-weight: 380; line-height: 1.05; letter-spacing: -0.025em; }
+.dayhead h1 em { color: var(--primary); font-weight: 300; font-variation-settings: "SOFT" 0, "WONK" 1; }
+.dayname { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 16px; }
+.past .dayhead .label { color: var(--accent); }
 .tally { text-align: right; white-space: nowrap; line-height: 1; }
-.tally .count { font-size: clamp(44px, 11vw, 84px); font-weight: 380; letter-spacing: -0.03em; }
-.tally .total { font-size: clamp(20px, 4.5vw, 30px); color: var(--muted); font-style: italic; margin-left: 4px; }
+.tally .count { font-size: calc(44px * var(--s)); font-weight: 380; letter-spacing: -0.03em; }
+.tally .total { font-size: calc(22px * var(--s)); color: var(--muted); font-style: italic; margin-left: 4px; }
 .tally.complete .count { color: var(--accent); }
-
-.daynav { display: flex; flex-wrap: wrap; gap: 0 22px; margin-top: 22px; }
-.daynav .spacer { flex: 1; }
-
-.progress { height: 1px; background: var(--rule); margin-top: 14px; }
+.daynav { display: flex; flex-wrap: wrap; gap: 8px; }
+.progress { height: 1px; background: var(--rule); margin-top: calc(8px * var(--s)); }
 .progress div { height: 3px; margin-top: -1px; background: var(--primary); width: 0; transition: width 0.35s ease; }
 
-/* Today: the habit list */
+/* Section headings: blue on an ink rule where there is something to fill in, quiet where it is a record */
+.section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 16px; margin-top: var(--gap); padding-bottom: calc(5px * var(--s)); border-bottom: 1px solid var(--ink); }
+.section-head h2 { color: var(--primary); margin: 0; font-size: max(17px, calc(22px * var(--s))); line-height: 1.2; font-weight: 400; font-style: italic; letter-spacing: -0.01em; }
+.section-head .head-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 20px; }
+#record .section-head, .section-head.record-head { border-bottom-color: var(--rule); }
+#record .section-head h2, .record-head h2 { color: var(--muted); }
+.section-head.record-head { align-items: center; justify-content: flex-start; }
+.record-head > :last-child:not(:first-child) { margin-left: auto; }
+.moves { display: none; gap: 14px; }
+.arranging .moves { display: inline-flex; }
+
 .rows { list-style: none; margin: 0; padding: 0; }
 .rows > li { border-bottom: 1px solid var(--rule); }
+.empty { margin: 0; padding: calc(8px * var(--s, 1)) 0; color: var(--muted); font-style: italic; font-size: 16px; }
 
-.habit {
-    display: grid;
-    grid-template-columns: 34px 1fr auto 44px;
-    align-items: center;
-    column-gap: 14px;
-    padding: 18px 0;
-    cursor: pointer;
+/* Boxes to write in are outlined, like everything else that can be changed */
+.add .box-button { align-self: stretch; margin-left: -1px; }
+.add { display: flex; gap: 0; align-items: center; margin-top: calc(8px * var(--s, 1)); }
+.add input, .rename, #day-note {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    font: inherit;
+    font-size: 16px;
+    color: var(--ink);
+    background: none;
+    border: 1px solid var(--ink);
+    border-radius: 0;
+    padding: calc(4px * var(--s, 1)) 9px;
 }
+.add input::placeholder, .rename::placeholder, #day-note::placeholder { color: var(--muted); font-style: italic; opacity: 1; }
+.add input:hover, .rename:hover, #day-note:hover { background: var(--faint); }
+
+/* The habit box sits in the ledger's heading to save a row */
+.ledger .section-head { align-items: center; flex-wrap: nowrap; }
+.ledger .add { flex: 1; max-width: 420px; margin: 0 auto 0 12px; }
+.ledger .head-tools { flex-wrap: nowrap; }
+
+/* Short windows: the add boxes are left to the Edit panels, then the summary rows go */
+.tight .blocks .add, .bare .summary { display: none; }
+
+/* The ledger */
+.ledger-row { display: grid; grid-template-columns: minmax(150px, 19%) minmax(0, 1fr) 244px max(44px, var(--tick)); align-items: center; column-gap: 16px; }
+.ledger-head { padding: calc(4px * var(--s)) 0; border-bottom: 1px solid var(--rule); }
+.ledger-head button { color: var(--muted); text-align: left; }
+.ledger-head button:hover { color: var(--ink); }
+.ledger-head button[aria-pressed="true"] { color: var(--ink); text-decoration: underline 1px var(--primary); text-underline-offset: 4px; }
+.stats { display: grid; grid-template-columns: 58px 64px 56px 42px; column-gap: 8px; align-items: baseline; }
+.stats > * { text-align: right !important; white-space: nowrap; }
+.ledger-head #tick-head { text-align: right; white-space: nowrap; justify-self: end; }
+
+.cells { display: grid; grid-template-columns: repeat(var(--n, 30), minmax(0, 64px)); justify-content: end; height: max(13px, calc(20px * var(--s))); min-width: 0; }
+.cells > i { position: relative; margin: 0 1px; font-style: normal; }
+/* Pressing a day shows it, so days answer the pointer */
+.cells > i[data-day] { cursor: pointer; }
+.cells > i[data-day]:hover { outline: 1px solid var(--muted); }
+.cell-box { background: var(--faint); display: flex; align-items: flex-end; }
+.cell-box b { display: block; width: 100%; background: var(--primary); }
+.cell-box b.level-1 { background: var(--bad); }
+.cell-box b.level-2 { background: var(--okay); }
+.cell-box b.level-3 { background: var(--good); }
+/* The day on screen is outlined: it is the one the ticks change */
+.cells > i.selected, .cells > i.selected:hover { outline: 1.5px solid var(--ink); outline-offset: 1px; }
+#day-heads > i.selected { outline: 0; color: var(--ink); border-bottom: 2px solid var(--ink); }
+#day-heads > i.today { color: var(--accent); }
+/* A dot marks a day with a note */
+.cells > i.noted::before { content: ""; position: absolute; top: -5px; left: calc(50% - 1.5px); width: 3px; height: 3px; background: var(--ink); }
+#day-heads { height: 16px; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+#day-heads > i { text-align: center; white-space: nowrap; line-height: 14px; }
+.cells.bars { height: calc(34px * var(--s)); }
+
+.habit { padding: max(2px, calc(5px * var(--s))) 0; }
+.habit:hover { background: var(--faint); }
 .habit input[type="checkbox"] { position: absolute; opacity: 0; pointer-events: none; }
-.habit .index { font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: 0.08em; }
-.habit .name { font-size: clamp(22px, 5vw, 30px); line-height: 1.12; letter-spacing: -0.012em; overflow-wrap: anywhere; }
-.habit .name-text {
-    text-decoration: line-through 1px transparent;
-    transition: color 0.25s, text-decoration-color 0.25s;
-}
-.habit .label { margin-top: 5px; }
+.habit .name { display: flex; align-items: baseline; gap: 10px; min-width: 0; cursor: pointer; font-size: var(--name); line-height: 1.15; letter-spacing: -0.012em; }
+.habit .name .label { cursor: pointer; }
+.name-text { overflow-wrap: anywhere; text-decoration: line-through 1px transparent; transition: color 0.25s, text-decoration-color 0.25s; }
+.habit .name-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .habit.done .name-text { color: var(--muted); text-decoration-color: var(--accent); }
-
-.week { display: flex; gap: 3px; }
-.week i { width: 7px; height: 7px; background: var(--faint); }
-.week i.on { background: var(--primary); }
-
-.tick {
-    width: 44px;
-    height: 44px;
-    border: 1.5px solid var(--ink);
-    display: grid;
-    place-items: center;
-    transition: background 0.18s;
-}
-.tick svg { width: 22px; height: 22px; fill: none; stroke: var(--paper); stroke-width: 2.4; stroke-linecap: square; stroke-dasharray: 30; stroke-dashoffset: 30; transition: stroke-dashoffset 0.28s ease 0.05s; }
+.habit .stats { font-family: var(--mono); font-size: 12px; }
+.habit .stats .rate { font-family: var(--serif); font-size: clamp(15px, calc(18px * var(--s)), 20px); }
+.habit .stats .change { font-size: 11px; color: var(--muted); }
+.tick { width: var(--tick); height: var(--tick); justify-self: end; border: 1.5px solid var(--ink); display: grid; place-items: center; cursor: pointer; transition: background 0.18s; }
+.tick svg { width: 60%; height: 60%; fill: none; stroke: var(--paper); stroke-width: 2.4; stroke-linecap: square; stroke-dasharray: 30; stroke-dashoffset: 30; transition: stroke-dashoffset 0.28s ease 0.05s; }
 .habit:hover .tick { background: var(--faint); }
 .habit.done .tick { background: var(--primary); border-color: var(--primary); }
 .habit.done .tick svg { stroke-dashoffset: 0; }
+.summary { padding: calc(6px * var(--s)) 0; border-bottom: 1px solid var(--rule); }
+.summary > :last-child { grid-column: 3 / -1; }
+.legend { display: flex; flex-wrap: nowrap; gap: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; color: var(--muted); }
+.legend b { color: var(--ink); font-weight: 500; }
+.more { color: var(--primary); margin-top: 3px; padding: 2px 0; }
 
-.actions { display: none; gap: 22px; padding: 0 0 14px 48px; }
-.editing .actions { display: flex; }
+/* Rows of sections */
+.blocks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 33px; }
+.block { position: relative; min-width: 0; display: flex; flex-direction: column; }
+.block + .block::before { content: ""; position: absolute; left: -17px; top: var(--gap); bottom: 0; border-left: 1px solid var(--rule); }
+.block .more { align-self: flex-start; }
+.block .add { margin-top: auto; padding-top: calc(8px * var(--s)); }
 
-.empty { padding: 26px 0; color: var(--muted); font-style: italic; }
+.task { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 12px; padding: max(2px, calc(5px * var(--s))) 0; }
+.task .name { font-size: var(--name); line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task .since { text-align: right; white-space: nowrap; }
+.task .since b { font-size: var(--name); font-weight: 380; }
+.task .since .label { display: inline; margin-left: 5px; letter-spacing: 0.04em; }
 
-.add { display: flex; gap: 16px; align-items: center; margin-top: 18px; }
-.add input, .rename {
-    flex: 1;
-    min-width: 0;
-    font: inherit;
-    font-style: italic;
-    color: var(--ink);
-    background: none;
-    border: 0;
-    border-bottom: 1px solid var(--rule);
-    border-radius: 0;
-    padding: 8px 0;
-}
-.add input::placeholder { color: var(--muted); }
-.add input:focus, .rename:focus { outline: none; border-bottom-color: var(--ink); }
-.rename { font-style: normal; width: 100%; }
-
-/* Today: rating and note for the day */
-.day-entry { margin-top: 18px; }
-.rating { display: inline-flex; border: 1px solid var(--ink); }
-.rating button { display: flex; align-items: center; gap: 9px; padding: 11px 16px; border-right: 1px solid var(--ink); }
+.day-entry { flex: 1; display: flex; flex-direction: column; margin-top: calc(8px * var(--s)); }
+.rating { display: flex; border: 1px solid var(--ink); }
+.rating button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: max(4px, calc(8px * var(--s, 1))) 8px; border-right: 1px solid var(--ink); }
 .rating button:last-child { border-right: 0; }
 .rating button:hover { background: var(--faint); }
 .rating button[aria-checked="true"] { background: var(--primary); color: var(--paper); }
@@ -257,88 +285,90 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
 .mark.level-1 i { height: 34%; background: var(--bad); }
 .mark.level-2 i { height: 67%; background: var(--okay); }
 .mark.level-3 i { height: 100%; background: var(--good); }
-#day-note {
-    display: block;
-    width: 100%;
-    margin-top: 16px;
-    font: inherit;
-    color: var(--ink);
-    background: none;
+#day-note { display: block; flex: 1 0 auto; margin-top: calc(8px * var(--s)); resize: none; overflow: auto; line-height: 1.35; }
+
+/* The record */
+.record-toggle { color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
+.record-toggle::before { content: "▾"; }
+.record-toggle[aria-expanded="false"]::before { content: "▸"; }
+.record-toggle:hover { text-decoration: underline 1px; text-underline-offset: 4px; }
+#record-blocks .section-head { margin-top: calc(8px * var(--s)); border: 0; padding-bottom: 2px; }
+#record-blocks .section-head h2 { font-size: max(16px, calc(18px * var(--s))); }
+.folded #record-blocks { display: none; }
+/* Every habit asked for: the sections below make way */
+.all-habits #today-blocks, .all-habits #record { display: none; }
+
+.figures { display: grid; grid-template-columns: 1fr 1fr; gap: calc(6px * var(--s)) 16px; }
+.figure { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: baseline; }
+.figure .label { grid-column: 1 / -1; }
+.figure .value { font-size: calc(26px * var(--s)); font-weight: 380; line-height: 1.05; letter-spacing: -0.02em; }
+.figure .note { font-family: var(--mono); font-size: 11px; color: var(--muted); line-height: 1.2; }
+.weekdays { display: grid; row-gap: calc(3px * var(--s)); }
+.weekday { display: grid; grid-template-columns: 36px 1fr 44px; align-items: center; column-gap: 10px; line-height: 1.2; }
+.weekday .track, .entry .track { height: 6px; background: var(--faint); }
+.weekday .track div, .entry .track div { height: 100%; background: var(--primary); }
+.weekdays.wide .weekday { grid-template-columns: 76px 1fr 44px; }
+.weekday .pct { font-family: var(--mono); font-size: 11px; text-align: right; }
+.subtitle { margin: 4px 0 0; color: var(--muted); font-style: italic; font-size: 14px; line-height: 1.25; }
+#recent-notes .note { padding: calc(3px * var(--s)) 0; line-height: 1.25; }
+#recent-notes .text { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.when { display: flex; align-items: center; gap: 9px; }
+
+/* Panels: editing and the longer records. A full-height sheet laid beside the page, opened by an ink rule. */
+.panel {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(660px, 100vw);
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    padding: 0 28px 40px;
     border: 0;
-    border-bottom: 1px solid var(--rule);
-    border-radius: 0;
-    padding: 8px 0;
-    resize: none;
-    overflow: hidden;
-    line-height: 1.45;
+    border-left: 1px solid var(--ink);
+    border-top: 5px solid var(--primary);
+    background: var(--paper);
+    color: var(--ink);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
 }
-#day-note::placeholder { color: var(--muted); font-style: italic; }
-#day-note:focus { outline: none; border-bottom-color: var(--ink); }
-
-/* Record: ratings over time */
-.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; }
-.legend span { display: inline-flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-.legend b { color: var(--ink); font-weight: 500; }
-.fill-1 { fill: var(--bad); }
-.fill-2 { fill: var(--okay); }
-.fill-3 { fill: var(--good); }
-#notes .note { display: grid; grid-template-columns: 150px 1fr; gap: 4px 20px; padding: 16px 0; border-bottom: 1px solid var(--rule); align-items: baseline; }
-#notes .when { display: flex; align-items: center; gap: 9px; }
-#notes .text { white-space: pre-wrap; overflow-wrap: anywhere; }
-
-#notes { margin-top: 10px; }
-#notes .more { padding-top: 14px; }
-
-.section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 20px; margin-top: 64px; padding-bottom: 10px; border-bottom: 1px solid var(--ink); }
-.section-head h2 { color: var(--primary); margin: 0; font-size: 26px; font-weight: 400; font-style: italic; letter-spacing: -0.01em; }
-
-/* Today: days since */
-.task { display: grid; grid-template-columns: 1fr auto auto; align-items: center; column-gap: 20px; padding: 16px 0; }
-.task .name { font-size: 22px; overflow-wrap: anywhere; }
-.task .since { text-align: right; white-space: nowrap; }
-.task .since b { font-size: 30px; font-weight: 380; letter-spacing: -0.02em; }
-.task .since .label { display: inline; margin-left: 6px; }
-.task + .actions { padding-left: 0; }
-
-/* To try */
+.panel::backdrop { background: rgba(21, 19, 15, 0.4); }
+.panel-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 0 12px; background: var(--paper); border-bottom: 1px solid var(--ink); }
+.panel-head h2 { margin: 0; font-size: 30px; font-weight: 400; font-style: italic; color: var(--primary); }
+.panel .section-head { margin-top: 36px; }
+.panel .section-head h2 { font-size: 22px; }
+.panel .add { margin-top: 18px; }
+.panel .add input { padding: 8px 10px; }
+.panel .period-label, #try-tally { margin-top: 14px; }
+.editable > li { padding: 14px 0; }
+.editable .name { font-size: 22px; line-height: 1.2; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+.actions.area-row { align-items: center; gap: 4px 14px; }
 .choice-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin-top: 10px; }
-.try { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 20px; padding: 16px 0; }
-.try .name { font-size: 22px; overflow-wrap: anywhere; }
+
+.periods, .area-choice { display: flex; border: 1px solid var(--ink); }
+.periods button, .area-choice button { padding: max(3px, calc(5px * var(--s, 1))) 10px; border-right: 1px solid var(--ink); }
+.periods button:last-child, .area-choice button:last-child { border-right: 0; }
+.periods button:hover, .area-choice button:hover { background: var(--faint); }
+.periods button[aria-pressed="true"], .area-choice button[aria-checked="true"] { background: var(--primary); color: var(--paper); }
+.sorts { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; }
+.sorts button { color: var(--muted); padding: 4px 0; }
+/* Underlined with the text, not the box, so the line stays close when the button is padded for touch */
+.sorts button[aria-pressed="true"], .sorts button[aria-checked="true"] { color: var(--ink); text-decoration: underline 1px var(--primary); text-underline-offset: 6px; }
+
+.try { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 20px; }
 .try .label { margin-top: 5px; line-height: 1.7; }
 .try .label .mark { margin-right: 8px; vertical-align: -1px; }
-.try .label a { margin-left: 9px; white-space: nowrap; }
-.try .label a, .log .label a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--rule); }
+.try .label a { margin-left: 9px; white-space: nowrap; color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--rule); }
 .try .label a:hover { border-bottom-color: var(--ink); }
-.try .said, .log .said { margin: 6px 0 0; color: var(--muted); font-style: italic; font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.try .said { margin: 6px 0 0; color: var(--muted); font-style: italic; font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .try.done .name { color: var(--muted); }
-.try-editor { padding: 0 0 16px; }
-.try-editor .rename { display: block; margin-top: 12px; font-style: normal; resize: none; overflow: hidden; line-height: 1.45; }
-.try-editor .rename::placeholder { color: var(--muted); font-style: italic; }
-.try-editor .choice-row { margin-top: 6px; gap: 0 22px; }
-.try + .actions, .try-editor + .actions { padding-left: 0; }
+.try-editor { padding: 10px 0 4px; }
+.try-editor .rename { display: block; margin-top: 12px; resize: none; overflow: hidden; line-height: 1.45; }
 
-/* Sections that can be reordered. The move buttons live in each section's heading and show in edit mode. */
-.moves { display: none; gap: 16px; }
-.editing .moves { display: inline-flex; }
-.section-head .head-tools { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 4px 20px; }
-
-/* Record */
-.periods, .area-choice { display: flex; gap: 0; border: 1px solid var(--ink); }
-.periods { align-self: flex-end; }
-.periods button, .area-choice button { padding: 9px 12px; border-right: 1px solid var(--ink); }
-.periods button:last-child, .area-choice button:last-child { border-right: 0; }
-.periods button[aria-pressed="true"], .area-choice button[aria-checked="true"] { background: var(--primary); color: var(--paper); }
-/* Edit mode: which part of life a habit belongs to */
-.actions.area-row { align-items: center; gap: 14px; }
-.subtitle { margin: 12px 0 0; color: var(--muted); font-style: italic; }
-.record-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 20px; }
-
-.figures { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 34px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--rule); }
-.figure { padding: 16px 16px 18px 0; }
-.figure + .figure { padding-left: 16px; border-left: 1px solid var(--rule); }
-.figure .value { font-size: clamp(30px, 6vw, 44px); font-weight: 380; line-height: 1.05; letter-spacing: -0.02em; margin-top: 8px; }
-.figure .note { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 6px; letter-spacing: 0.02em; }
-
+#notes .note { display: grid; grid-template-columns: 170px 1fr; gap: 4px 20px; padding: 14px 0; border-bottom: 1px solid var(--rule); align-items: baseline; }
+#notes .when { flex-wrap: wrap; }
+#notes .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chart { margin-top: 18px; }
 .chart svg { display: block; width: 100%; overflow: visible; }
 .chart text { font-family: var(--mono); font-size: 10px; fill: var(--muted); letter-spacing: 0.04em; }
@@ -346,36 +376,24 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
 .chart .bar { fill: var(--primary); }
 .chart .hit { fill: transparent; }
 .chart .hit:hover { fill: var(--faint); }
-
-.weekdays { margin-top: 18px; display: grid; row-gap: 9px; }
-.weekday { display: grid; grid-template-columns: 44px 1fr 48px; align-items: center; column-gap: 12px; }
-.weekday .track, .entry .track { height: 7px; background: var(--faint); }
-.weekday .track div, .entry .track div { height: 100%; background: var(--primary); }
-.weekdays.wide .weekday { grid-template-columns: 84px 1fr 48px; }
-.weekday .pct { font-family: var(--mono); font-size: 12px; text-align: right; }
-
-.sorts { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; }
-.sorts button { color: var(--muted); padding: 4px 0; border-bottom: 1px solid transparent; }
-/* Underlined with the text, not the box, so the line stays close when the button is padded for touch */
-.sorts button[aria-pressed="true"], .sorts button[aria-checked="true"] { color: var(--ink); text-decoration: underline 1px var(--primary); text-underline-offset: 6px; }
-
-.entry { padding: 22px 0 24px; border-bottom: 1px solid var(--rule); }
+.entry { padding: 16px 0 18px; border-bottom: 1px solid var(--rule); }
 .entry-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
-.entry .name { font-size: 26px; letter-spacing: -0.012em; overflow-wrap: anywhere; }
-.entry .rate { font-size: 26px; white-space: nowrap; }
+.entry .name { font-size: 22px; overflow-wrap: anywhere; }
+.entry .rate { font-size: 22px; white-space: nowrap; }
 .entry .rate small { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-left: 10px; letter-spacing: 0.04em; }
-.entry .track { margin-top: 10px; height: 3px; }
-.entry .label { margin-top: 10px; }
-.calendar { margin-top: 14px; overflow-x: auto; }
+.entry .track { margin-top: 8px; height: 3px; }
+.entry .label { margin-top: 8px; }
+.calendar { margin-top: 12px; overflow-x: auto; }
 .calendar svg { display: block; }
 .calendar text { font-family: var(--mono); font-size: 9px; fill: var(--muted); letter-spacing: 0.06em; }
 .cell { fill: var(--faint); }
 .cell.on { fill: var(--primary); }
-.cell.off { fill: none; }
 .cell-today { fill: var(--accent); }
-
-.log { display: grid; grid-template-columns: 1fr auto; gap: 4px 20px; padding: 16px 0; border-bottom: 1px solid var(--rule); align-items: baseline; }
-.log .name { font-size: 22px; overflow-wrap: anywhere; }
+.fill-1 { fill: var(--bad); }
+.fill-2 { fill: var(--okay); }
+.fill-3 { fill: var(--good); }
+.log { display: grid; grid-template-columns: 1fr auto; gap: 4px 20px; padding: 12px 0; border-bottom: 1px solid var(--rule); align-items: baseline; }
+.log .name { font-size: 20px; overflow-wrap: anywhere; }
 .log .label { text-align: right; }
 .log .detail { grid-column: 1 / -1; color: var(--muted); font-style: italic; font-size: 16px; }
 
@@ -383,117 +401,77 @@ button:focus-visible, a:focus-visible, input:focus-visible, .habit:focus-within 
     position: fixed;
     z-index: 10;
     pointer-events: none;
+    max-width: calc(100vw - 16px);
     background: var(--ink);
     color: var(--paper);
     font-family: var(--mono);
     font-size: 11px;
     letter-spacing: 0.03em;
     padding: 6px 9px;
-    white-space: nowrap;
 }
 
-@media (max-width: 560px) {
-    .page { padding: 20px max(18px, env(safe-area-inset-right)) calc(72px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
-    .masthead nav { gap: 16px; }
-    .habit { grid-template-columns: 1fr 44px; }
-    .habit .index, .habit .week { display: none; }
-    .actions { padding-left: 0; }
-    .headline { margin-top: 32px; }
-    .record-headline { flex-direction: column; align-items: flex-start; }
-    .periods { align-self: flex-start; }
-    .figures { grid-template-columns: repeat(2, 1fr); }
-    .figure:nth-child(3) { padding-left: 0; border-left: 0; }
-    .figure:nth-child(n + 3) { border-top: 1px solid var(--rule); }
+/* Tablets and half-width windows: two columns of sections */
+@media (min-width: 760px) and (max-width: 1149px) {
+    .blocks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .block:nth-child(odd)::before { display: none; }
+    .ledger-row { grid-template-columns: minmax(130px, 22%) minmax(0, 1fr) 112px max(44px, var(--tick)); column-gap: 12px; }
+    .stats { grid-template-columns: 50px 54px; }
+    .stats .change, .stats .best, .stats [data-sort="change"], .stats [data-sort="best"] { display: none; }
+    .legend { gap: 8px; }
+    .legend span { font-size: 0; gap: 5px; }
+    .legend b { font-size: 11px; }
+    .key span + span { display: inline-flex; }
+}
+
+/* Phones: one column that scrolls; each habit's days sit under its name */
+@media (max-width: 759px) {
+    .page { padding: 16px max(18px, env(safe-area-inset-right)) calc(56px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
+    .masthead { flex-wrap: wrap; }
+    .key { order: 3; width: 100%; }
+    .dayhead { grid-template-columns: 1fr auto; margin-top: 20px; }
+    .dayhead > div:first-child { grid-column: 1; grid-row: 1; }
+    .dayhead .tally { grid-column: 2; grid-row: 1; }
+    .daynav { grid-column: 1 / -1; }
+    #sheet { --tick: 44px; --gap: 34px; --name: 21px; }
+    .ledger .section-head { margin-top: 24px; }
+    .ledger-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
+    .ledger-row .cells { grid-column: 1 / -1; grid-row: 2; }
+    .ledger-head > button, .ledger-head .stats, .ledger-head #tick-head { display: none; }
+    .ledger-head .cells { grid-row: 1; }
+    .habit { grid-template-columns: minmax(0, 1fr) auto var(--tick); padding: 12px 0; }
+    .habit .name { flex-direction: column; gap: 3px; min-height: 44px; justify-content: center; }
+    .habit .stats { grid-template-columns: auto; }
+    .habit .stats .change, .habit .stats .streak, .habit .stats .best { display: none; }
+    .summary { padding: 10px 0; }
+    .summary > :last-child { grid-column: 2; }
+    #chart-unit { display: block; }
+    .ledger .section-head, .ledger .head-tools { flex-wrap: wrap; }
+    .ledger .add { order: 3; flex-basis: 100%; max-width: none; margin: 8px 0 0; }
+    .blocks { grid-template-columns: minmax(0, 1fr); }
+    .block::before { display: none; }
+    #record-blocks .section-head { margin-top: 26px; }
+    .weekdays { row-gap: 8px; }
+    .figures { gap: 18px 16px; }
+    .figure .value { font-size: 32px; }
+    .panel { padding: 0 18px calc(40px + env(safe-area-inset-bottom)); border-left: 0; }
     #notes .note { grid-template-columns: 1fr; }
-    .rating { display: flex; }
-    .rating button { flex: 1; justify-content: center; padding: 12px 8px; }
-    .actions { flex-wrap: wrap; gap: 4px 22px; }
-    .task { grid-template-columns: 1fr auto; row-gap: 10px; }
-    .task .box-button { grid-column: 1 / -1; justify-self: start; }
-}
-
-/* Wide screens: the Today page is laid out to be taken in at a glance, without scrolling.
-   The date sits in a column of its own and the sections flow into columns beside it, in their
-   chosen order. script.js adds .fit-1, then .fit-2, only when the page would still overflow. */
-@media (min-width: 1250px) {
-    .page { max-width: 1560px; padding-bottom: 28px; }
-    #view-record, #view-try { max-width: 760px; margin-left: auto; margin-right: auto; }
-
-    #view-today:not([hidden]) { display: grid; grid-template-columns: 290px minmax(0, 1fr); column-gap: 56px; align-items: start; margin-top: 40px; }
-    .today-head .headline { display: block; margin-top: 0; }
-    .today-head h1 { font-size: 46px; }
-    .today-head .tally { text-align: left; margin-top: 22px; }
-    .today-head .tally .count { font-size: 64px; }
-    .today-head .tally .total { font-size: 26px; }
-    .today-head .daynav { margin-top: 18px; }
-
-    .blocks#today-blocks { columns: 2; column-gap: 56px; column-rule: 1px solid var(--rule); }
-    #today-blocks .block { break-inside: avoid; padding-bottom: 36px; }
-    #today-blocks .section-head { margin-top: 0; }
-    #today-blocks .habit { padding: 13px 0; grid-template-columns: 26px 1fr auto 40px; column-gap: 12px; }
-    #today-blocks .habit .name { font-size: 24px; }
-    #today-blocks .tick { width: 40px; height: 40px; }
-    #today-blocks .actions { padding-left: 38px; }
-    #today-blocks .task + .actions { padding-left: 0; }
-    #today-blocks .task { padding: 12px 0; column-gap: 14px; }
-
-    /* First step down: tighter rows and headings */
-    .fit-1 #today-blocks .block { padding-bottom: 22px; }
-    .fit-1 #today-blocks .section-head { padding-bottom: 7px; }
-    .fit-1 #today-blocks .section-head h2 { font-size: 22px; }
-    .fit-1 #today-blocks .habit { padding: 8px 0; }
-    .fit-1 #today-blocks .habit .name { font-size: 22px; }
-    .fit-1 #today-blocks .habit .label { margin-top: 2px; }
-    .fit-1 #today-blocks .tick { width: 34px; height: 34px; }
-    .fit-1 #today-blocks .tick svg { width: 18px; height: 18px; }
-    .fit-1 #today-blocks .task { padding: 8px 0; }
-    .fit-1 #today-blocks .task .name { font-size: 20px; }
-    .fit-1 #today-blocks .task .since b { font-size: 24px; }
-    .fit-1 #today-blocks .box-button { padding: 6px 10px; }
-    .fit-1 #today-blocks .add { margin-top: 8px; }
-    .fit-1 #today-blocks .add input { padding: 5px 0; }
-    .fit-1 #today-blocks .day-entry { margin-top: 12px; }
-    .fit-1 #today-blocks .rating button { padding: 8px 14px; }
-    .fit-1 #today-blocks #day-note { margin-top: 10px; padding: 5px 0; }
-
-    /* Second step: captions, week dots and the add boxes give way (the add boxes return in edit mode) */
-    .fit-2 #today-blocks .block { padding-bottom: 16px; }
-    .fit-2 #today-blocks .habit { padding: 6px 0; grid-template-columns: 1fr 30px; }
-    .fit-2 #today-blocks .habit .index, .fit-2 #today-blocks .habit .week, .fit-2 #today-blocks .habit .label { display: none; }
-    .fit-2 #today-blocks .habit .name { font-size: 20px; }
-    .fit-2 #today-blocks .tick { width: 30px; height: 30px; }
-    .fit-2 #today-blocks .actions { padding-left: 0; }
-    .fit-2 #today-blocks .task { padding: 6px 0; }
-    .fit-2 #today-blocks .task .name { font-size: 18px; }
-    .fit-2 #today-blocks .task .since b { font-size: 20px; }
-    .fit-2 #today-blocks .add { display: none; }
-    .editing .fit-2 #today-blocks .add { display: flex; }
-    .fit-2 .today-head h1 { font-size: 40px; }
-    .fit-2 .today-head .tally .count { font-size: 48px; }
 }
 
 /* Fingers need bigger targets than a mouse pointer does */
-@media (pointer: coarse), (max-width: 560px) {
-    .text-button { padding: 13px 0; }
-    .masthead a, #theme-toggle { padding-top: 13px; }
-    .rating button { padding-top: 14px; padding-bottom: 14px; }
-    .sorts button { padding: 13px 0; }
+@media (pointer: coarse), (max-width: 759px) {
+    .text-button, .sorts button, .record-toggle, .masthead nav button { padding-top: 13px; padding-bottom: 13px; }
+    .rating button, .box-button, .periods button, .area-choice button, .section-head .edit-open { min-height: 42px; }
+    .more { padding: 13px 0; }
     .sorts { gap: 0 18px; }
-    .periods button, .area-choice button { padding: 14px 13px; }
-    .box-button { padding: 14px 14px; }
-    .daynav { margin-top: 10px; }
-    .actions { padding-bottom: 6px; }
+    .add input { padding: 9px; }
 }
 
-/* The smallest phones: tighten the masthead so the name and the links don't touch */
-@media (max-width: 360px) {
-    .masthead, .masthead a, #theme-toggle { letter-spacing: 0.07em; }
-    .masthead nav { gap: 12px; }
-}
-
-/* Phones: the name shortens to "Habit" so the menu keeps to one line */
+/* The smallest phones */
 @media (max-width: 400px) {
     .wide-only { display: none; }
+    .head-tools { justify-content: flex-start !important; }
+    .periods button, .area-choice button { padding-left: 9px; padding-right: 9px; }
+    .legend { gap: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
