@@ -1,177 +1,160 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en"{% if sun %} data-sun="{{ sun }}"{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#f4efe6">
-    <title>Habit Tracker</title>
-    <!-- Apply a saved light/dark choice before the page paints, so it doesn't flash the other one -->
+    <title>Life Tracker</title>
+    <!-- Pick light or dark before the page paints, so it doesn't flash the other one.
+         With a location (data-sun) it is light from sunrise to sunset and dark otherwise; the toggle
+         overrides that until the next sunrise or sunset. Without one it follows the device, and the
+         toggle pins a choice. script.js calls pickTheme() again every minute. -->
     <script>
-        try {
-            var savedTheme = JSON.parse(localStorage.getItem('habits.theme'));
-            if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
-        } catch (error) {}
+        // Sunrise and sunset (ms) for the solar day nearest `ms`, by the standard sunrise equation.
+        // Accurate to a minute or two. Returns null rise/set in polar day or night.
+        window.sunTimes = function (ms, lat, lon) {
+            var rad = Math.PI / 180, jd = ms / 86400000 + 2440587.5;
+            var n = Math.round(jd - 2451545.0009 + lon / 360);
+            var j = 2451545.0009 - lon / 360 + n;
+            var m = (357.5291 + 0.98560028 * (j - 2451545)) % 360;
+            var c = 1.9148 * Math.sin(m * rad) + 0.02 * Math.sin(2 * m * rad) + 0.0003 * Math.sin(3 * m * rad);
+            var l = (m + c + 282.9372) % 360;
+            var transit = j + 0.0053 * Math.sin(m * rad) - 0.0069 * Math.sin(2 * l * rad);
+            var dec = Math.asin(Math.sin(l * rad) * Math.sin(23.4397 * rad));
+            var cosW = (Math.sin(-0.833 * rad) - Math.sin(lat * rad) * Math.sin(dec)) / (Math.cos(lat * rad) * Math.cos(dec));
+            var toMs = function (d) { return (d - 2440587.5) * 86400000; };
+            if (cosW > 1) return { rise: null, set: null, up: false };
+            if (cosW < -1) return { rise: null, set: null, up: true };
+            var w = Math.acos(cosW) / rad / 360;
+            return { rise: toMs(transit - w), set: toMs(transit + w) };
+        };
+        // { theme, until } from the sun now, or null without a location.
+        // `until` is the next sunrise or sunset, when the theme changes by itself.
+        window.sunTheme = function (now) {
+            var at = (document.documentElement.dataset.sun || '').split(',').map(Number);
+            if (at.length !== 2 || isNaN(at[0]) || isNaN(at[1])) return null;
+            var t = sunTimes(now, at[0], at[1]);
+            if (t.rise === null) return { theme: t.up ? 'light' : 'dark', until: now + 3600000 };
+            if (now < t.rise) return { theme: 'dark', until: t.rise };
+            if (now < t.set) return { theme: 'light', until: t.set };
+            var next = sunTimes(now + 86400000, at[0], at[1]);
+            return { theme: 'dark', until: next.rise === null ? now + 3600000 : next.rise };
+        };
+        window.pickTheme = function () {
+            var now = Date.now(), saved = null, sun = sunTheme(now), root = document.documentElement;
+            try { saved = JSON.parse(localStorage.getItem('habits.theme')); } catch (error) {}
+            // Saved as { theme, until }: until is null for a lasting choice (no location set)
+            if (saved && (saved.theme === 'light' || saved.theme === 'dark') && (saved.until === null ? !sun : saved.until > now)) {
+                root.dataset.theme = saved.theme;
+            } else if (sun) {
+                root.dataset.theme = sun.theme;
+            } else {
+                delete root.dataset.theme;
+            }
+        };
+        pickTheme();
     </script>
     <!-- Everything is served locally so the page works when the internet is down -->
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
     <div class="page" id="sheet">
-        <header class="masthead">
-            <span>Habit<span class="wide-only"> Tracker</span></span>
-            <p class="key"><span><i class="key-edit"></i>Outlined: press or type here</span><span><i class="key-record"></i>Flat: just a record</span></p>
-            <nav>
-                <button type="button" id="arrange" aria-pressed="false">Arrange</button>
-                <button type="button" id="theme-toggle"></button>
-            </nav>
-        </header>
-
-        <p id="error" role="alert" hidden></p>
-
         <main id="view">
-            <!-- The day on screen: its date, the count and the day buttons -->
-            <div class="dayhead">
-                <div class="dayname">
-                    <h1 id="day-title"></h1>
-                    <p class="label" id="day-label">Today</p>
-                </div>
+            <!-- The day on screen: its date, the day buttons, the count and the light/dark button -->
+            <header class="dayhead">
+                <h1 id="day-title"></h1>
+                <span class="label" id="day-label"></span>
                 <div class="daynav">
-                    <button type="button" class="box-button" id="day-prev">&larr; Previous day</button>
-                    <button type="button" class="box-button" id="day-next">Next day &rarr;</button>
-                    <button type="button" class="box-button" id="day-today" hidden>Return to today</button>
+                    <button type="button" class="box-button icon-button" id="day-prev" aria-label="Previous day" data-tip="Previous day">&larr;</button>
+                    <button type="button" class="box-button icon-button" id="day-next" aria-label="Next day" data-tip="Next day">&rarr;</button>
+                    <button type="button" class="box-button" id="day-today" hidden>Back to today</button>
                 </div>
+                <div class="progress"><div id="progress-bar"></div></div>
                 <div class="tally" id="tally" aria-live="polite"></div>
-            </div>
-            <div class="progress"><div id="progress-bar"></div></div>
+                <button type="button" class="box-button icon-button" id="theme-toggle"></button>
+            </header>
 
-            <!-- The ledger: one row per habit, its days across, today's tick at the end -->
-            <section class="ledger" id="ledger">
-                <div class="section-head">
-                    <h2>Habits</h2>
-                    <form id="habit-form" class="add" data-add="habit"><input type="text" id="habit-input" placeholder="A new habit&hellip;" aria-label="New habit" required><button type="submit" class="box-button">Add habit</button></form>
-                    <div class="head-tools">
-                        <div class="periods" id="periods" role="group" aria-label="Time period">
-                            <button type="button" data-period="7">7D</button>
-                            <button type="button" data-period="30">30D</button>
-                            <button type="button" data-period="90">90D</button>
-                            <button type="button" data-period="365">1Y</button>
-                            <button type="button" data-period="all">All</button>
+            <p id="error" role="alert" hidden></p>
+
+            <div class="columns">
+                <div class="main-col">
+                    <!-- The ledger: one row per habit, its days across, the tick for the day on screen at the end -->
+                    <section class="band ledger" id="ledger" data-edit="habits">
+                        <div class="section-head">
+                            <h2>Habits</h2>
+                            <span class="edit-tools"></span>
+                            <div class="periods" id="periods" role="group" aria-label="Time period">
+                                <button type="button" data-period="7">7D</button>
+                                <button type="button" data-period="30">30D</button>
+                                <button type="button" data-period="90">90D</button>
+                                <button type="button" data-period="365">1Y</button>
+                                <button type="button" data-period="all">All</button>
+                            </div>
                         </div>
-                        <button type="button" class="box-button edit-open" id="edit-habits" data-open="habits" aria-haspopup="dialog"><svg class="pen" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 10.5 L2.2 7.8 L8.6 1.4 L10.6 3.4 L4.2 9.8 Z"/></svg>Edit habits</button>
+                        <div class="ledger-row ledger-head">
+                            <span></span>
+                            <div class="cells" id="day-heads"></div>
+                            <div class="stats" id="sorts" role="group" aria-label="Sort habits by">
+                                <button type="button" data-sort="streak">Streak</button>
+                            </div>
+                            <span class="label" id="tick-head">Today</span>
+                        </div>
+                        <ol id="habit-list" class="rows scroll"></ol>
+                    </section>
+
+                    <section class="band day" data-section="day">
+                        <div class="section-head">
+                            <h2 id="day-heading">The day</h2>
+                            <span class="label" id="note-status" aria-live="polite"></span>
+                        </div>
+                        <div class="day-entry">
+                            <div class="rating" id="rating" role="radiogroup" aria-label="How the day went"></div>
+                            <textarea id="day-note" maxlength="5000" aria-label="Notes about the day"></textarea>
+                        </div>
+                    </section>
+
+                    <!-- The record in one line; the rest is in the Full record panel -->
+                    <div class="record-line" id="record">
+                        <span class="label" id="record-title"></span>
+                        <span class="figure"><b id="record-rate"></b><span class="label">completion</span></span>
+                        <button type="button" class="text-button link" id="open-record" data-open="record" aria-haspopup="dialog">Full record</button>
                     </div>
                 </div>
-                <div class="ledger-row ledger-head">
-                    <button type="button" data-sort="name">Name</button>
-                    <div class="cells" id="day-heads"></div>
-                    <div class="stats" id="sorts" role="group" aria-label="Sort habits by">
-                        <button type="button" data-sort="rate">Rate</button>
-                        <button type="button" data-sort="change">Change</button>
-                        <button type="button" data-sort="streak">Streak</button>
-                        <button type="button" data-sort="best">Best</button>
-                    </div>
-                    <span class="label" id="tick-head">Today</span>
+
+                <!-- The lists. Each one scrolls inside its own box once it is longer than the box -->
+                <div class="side-col">
+                    <section class="band list" data-edit="people">
+                        <div class="section-head">
+                            <h2>People</h2>
+                            <span class="edit-tools"></span>
+                            <span class="label count" id="people-count"></span>
+                        </div>
+                        <ul id="people-list" class="rows scroll"></ul>
+                    </section>
+
+                    <section class="band list" data-edit="tasks">
+                        <div class="section-head">
+                            <h2>Days since</h2>
+                            <span class="edit-tools"></span>
+                            <span class="label count" id="task-count"></span>
+                        </div>
+                        <ul id="task-list" class="rows scroll"></ul>
+                    </section>
+
+                    <section class="band list" data-edit="try">
+                        <div class="section-head">
+                            <h2>To try</h2>
+                            <span class="edit-tools"></span>
+                            <span class="label count" id="try-count"></span>
+                        </div>
+                        <ul id="try-list" class="rows scroll"></ul>
+                    </section>
                 </div>
-                <ol id="habit-list" class="rows"></ol>
-                <button type="button" class="text-button more" id="habits-more" hidden></button>
-                <div class="ledger-row summary" id="all-row">
-                    <span class="label">All habits</span>
-                    <div class="cells bars" id="all-cells"></div>
-                    <span class="label" id="chart-unit"></span>
-                </div>
-                <div class="ledger-row summary" id="rating-row">
-                    <span class="label">How days went</span>
-                    <div class="cells" id="rating-cells"></div>
-                    <div class="legend" id="rating-legend"></div>
-                </div>
-            </section>
-
-            <!-- Things to fill in. Each row of sections can be reordered; the order is kept per device -->
-            <div class="blocks" id="today-blocks">
-                <section class="block" data-section="day">
-                    <div class="section-head">
-                        <h2 id="day-heading">The day</h2>
-                        <span class="label" id="note-status" aria-live="polite"></span>
-                    </div>
-                    <div class="day-entry">
-                        <div class="rating" id="rating" role="radiogroup" aria-label="How the day went"></div>
-                        <textarea id="day-note" rows="2" maxlength="5000" placeholder="A few words about the day&hellip;" aria-label="Notes about the day"></textarea>
-                    </div>
-                </section>
-
-                <section class="block" data-section="people">
-                    <div class="section-head">
-                        <h2>People</h2>
-                        <button type="button" class="box-button edit-open" id="edit-people" data-open="people" aria-haspopup="dialog"><svg class="pen" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 10.5 L2.2 7.8 L8.6 1.4 L10.6 3.4 L4.2 9.8 Z"/></svg>Edit people</button>
-                    </div>
-                    <ul id="people-list" class="rows"></ul>
-                    <button type="button" class="text-button more" data-open="people" data-more="people-list" hidden></button>
-                    <form id="person-form" class="add" data-add="person"><input type="text" id="person-input" placeholder="Someone to stay close to&hellip;" aria-label="New person" required><button type="submit" class="box-button">Add</button></form>
-                </section>
-
-                <section class="block" data-section="tasks">
-                    <div class="section-head">
-                        <h2>Days since</h2>
-                        <button type="button" class="box-button edit-open" id="edit-tasks" data-open="tasks" aria-haspopup="dialog"><svg class="pen" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 10.5 L2.2 7.8 L8.6 1.4 L10.6 3.4 L4.2 9.8 Z"/></svg>Edit tasks</button>
-                    </div>
-                    <ul id="task-list" class="rows"></ul>
-                    <button type="button" class="text-button more" data-open="tasks" data-more="task-list" hidden></button>
-                    <form id="task-form" class="add" data-add="task"><input type="text" id="task-input" placeholder="Something to count&hellip;" aria-label="New task" required><button type="submit" class="box-button">Add</button></form>
-                </section>
-
-                <section class="block" data-section="try">
-                    <div class="section-head">
-                        <h2>To try</h2>
-                        <button type="button" class="box-button edit-open" id="edit-try" data-open="try" aria-haspopup="dialog"><svg class="pen" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 10.5 L2.2 7.8 L8.6 1.4 L10.6 3.4 L4.2 9.8 Z"/></svg>Edit list</button>
-                    </div>
-                    <ul id="try-list" class="rows"></ul>
-                    <button type="button" class="text-button more" data-open="try" data-more="try-list" hidden></button>
-                    <form id="try-form" class="add" data-add="try"><input type="text" id="try-input" placeholder="Something new, or a link&hellip;" aria-label="Something new to try" required><button type="submit" class="box-button">Add</button></form>
-                </section>
             </div>
-
-            <!-- The record: nothing here is changed by hand -->
-            <section id="record">
-                <div class="section-head record-head">
-                    <button type="button" class="record-toggle" id="record-toggle" aria-expanded="true" aria-controls="record-blocks"><span id="record-title"></span></button>
-                    <span class="label" id="record-range"></span>
-                    <button type="button" class="text-button link" id="open-record" data-open="record" aria-haspopup="dialog">Full record</button>
-                </div>
-                <div class="blocks" id="record-blocks">
-                <section class="block" data-section="figures">
-                    <div class="section-head">
-                        <h2>In figures</h2>
-                    </div>
-                    <div class="figures" id="figures"></div>
-                </section>
-
-                <section class="block" data-section="weekday">
-                    <div class="section-head">
-                        <h2>By weekday</h2>
-                    </div>
-                    <div class="weekdays" id="weekdays"></div>
-                </section>
-
-                <section class="block" data-section="area">
-                    <div class="section-head">
-                        <h2>By area</h2>
-                    </div>
-                    <div class="weekdays wide" id="areas"></div>
-                    <p class="subtitle" id="area-note"></p>
-                </section>
-
-                <section class="block" data-section="notes">
-                    <div class="section-head">
-                        <h2>Notes</h2>
-                        <button type="button" class="text-button link" id="open-notes" data-open="notes" aria-haspopup="dialog">All notes</button>
-                    </div>
-                    <div id="recent-notes"></div>
-                </section>
-                </div>
-            </section>
         </main>
     </div>
 
-    <!-- Panels: editing and the longer records open beside the sheet -->
+    <!-- Panels: each list's details and the longer records open beside the sheet -->
     <dialog class="panel" id="panel-habits" aria-labelledby="panel-habits-title">
         <div class="panel-head"><h2 id="panel-habits-title">Habits</h2><button type="button" class="box-button panel-close">Close</button></div>
         <ol id="habit-edit" class="rows editable"></ol>
@@ -215,6 +198,15 @@
     <dialog class="panel" id="panel-record" aria-labelledby="panel-record-title">
         <div class="panel-head"><h2 id="panel-record-title">Full record</h2><button type="button" class="box-button panel-close">Close</button></div>
         <p class="label period-label"></p>
+        <div class="section-head record-head"><h2>In figures</h2></div>
+        <div class="figures" id="figures"></div>
+        <div class="section-head record-head"><h2>By weekday</h2></div>
+        <div class="weekdays" id="weekdays"></div>
+        <div class="section-head record-head"><h2>By area</h2></div>
+        <div class="weekdays wide" id="areas"></div>
+        <p class="subtitle" id="area-note"></p>
+        <div class="section-head record-head"><h2>Notes</h2><button type="button" class="text-button link" id="open-notes" data-open="notes" aria-haspopup="dialog">All notes</button></div>
+        <div id="recent-notes"></div>
         <div class="section-head record-head"><h2>How the days went</h2></div>
         <div class="calendar" id="rating-calendar"></div>
         <div class="section-head record-head"><h2>Completion over time</h2></div>

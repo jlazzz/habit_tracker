@@ -72,19 +72,23 @@ with sync_playwright() as p:
 
     css = lambda sel, prop: page.eval_on_selector(sel, f"e => getComputedStyle(e).{prop}")
     check("follows the device by default (light)", bg(page) == LIGHT_BG and page.get_attribute("html", "data-theme") is None)
-    check("toggle offers Dark", page.inner_text("#theme-toggle").strip().lower() == "dark" and page.get_attribute("#theme-toggle", "aria-label") == "Switch to dark mode")
+    check("toggle offers dark", page.get_attribute("#theme-toggle", "aria-label") == "Switch to dark mode")
     check("done tick is blue", css("#habit-list .habit.done .tick", "backgroundColor") == BLUE, css("#habit-list .habit.done .tick", "backgroundColor"))
-    check("weekday in the headline is blue", css("#day-title em", "color") == BLUE)
-    check("section headings are blue", css("#today-blocks .section-head h2", "color") == BLUE)
+    check("the date is one style, in ink", css("#day-title", "color") == "rgb(26, 24, 20)" and page.locator("#day-title *").count() == 0)
+    check("section headings are blue", css(".side-col .section-head h2", "color") == BLUE)
+    check("headings are upright, nothing is italic", page.evaluate("[...document.querySelectorAll('#sheet *')].every(e => getComputedStyle(e).fontStyle === 'normal')"))
+    check("sections and controls have slightly rounded corners", css("#ledger", "borderTopLeftRadius") == "6px" and css("#habit-list .tick", "borderTopLeftRadius") == "4px")
+    check("labels are in sans", "IBM Plex Sans" in css("#tick-head", "fontFamily"))
     check("progress line is blue", css("#progress-bar", "backgroundColor") == BLUE)
     check("body text stays ink", css("#habit-list .habit:not(.done) .name-text", "color") == "rgb(26, 24, 20)")
     page.screenshot(path="/shots/colour-today-light.png", full_page=True)
 
     page.click("#theme-toggle")
     check("toggle switches to dark", bg(page) == DARK_BG and page.get_attribute("html", "data-theme") == "dark")
-    check("toggle now offers Light", page.inner_text("#theme-toggle").strip().lower() == "light")
+    check("toggle now offers light", page.get_attribute("#theme-toggle", "aria-label") == "Switch to light mode")
     check("browser bar colour follows", page.get_attribute("meta[name=theme-color]", "content") == "#15130f")
     page.wait_for_timeout(400)
+    check("section shading has its dark-mode value", css("#ledger", "backgroundColor") == "rgb(39, 35, 28)")
     check("blue has its dark-mode value", css("#habit-list .habit.done .tick", "backgroundColor") == BLUE_DARK, css("#habit-list .habit.done .tick", "backgroundColor"))
     check("text on a blue tick is still readable (dark check on light blue)", css("#habit-list .habit.done .tick svg", "stroke") == DARK_BG)
     page.screenshot(path="/shots/colour-today-dark.png", full_page=True)
@@ -93,9 +97,9 @@ with sync_playwright() as p:
     page.add_init_script("document.addEventListener('DOMContentLoaded', () => { window.__themeAtParse = document.documentElement.dataset.theme || null; })")
     page.reload()
     page.wait_for_selector("#habit-list .habit")
-    check("choice survives a reload", bg(page) == DARK_BG and page.inner_text("#theme-toggle").strip().lower() == "light")
+    check("choice survives a reload", bg(page) == DARK_BG and page.get_attribute("#theme-toggle", "aria-label") == "Switch to light mode")
     check("applied before the page paints (no flash)", page.evaluate("window.__themeAtParse") == "dark")
-    check("the ledger recolours with the theme", css("#all-cells b", "backgroundColor") == BLUE_DARK)
+    check("the ledger recolours with the theme", css(".cell-box b", "backgroundColor") == BLUE_DARK)
     page.click("#open-record")
     page.wait_for_selector("#entries .entry")
     check("charts recolour with the theme", css("#chart .bar", "fill") == BLUE_DARK and css("#entries .cell.on", "fill") == BLUE_DARK)
@@ -103,7 +107,7 @@ with sync_playwright() as p:
     page.keyboard.press("Escape")
     page.click("#theme-toggle")
     page.wait_for_timeout(400)
-    check("toggle back to light", bg(page) == LIGHT_BG and css("#all-cells b", "backgroundColor") == BLUE and css("#periods button[aria-pressed=true]", "backgroundColor") == BLUE)
+    check("toggle back to light", bg(page) == LIGHT_BG and css(".cell-box b", "backgroundColor") == BLUE and css("#periods button[aria-pressed=true]", "backgroundColor") == BLUE)
     page.screenshot(path="/shots/colour-record-light.png", full_page=True)
 
     # pinned light must beat a device that asks for dark, and vice versa
@@ -119,10 +123,53 @@ with sync_playwright() as p:
     page = context.new_page()
     page.goto(BASE)
     page.wait_for_selector("#habit-list .habit")
-    check("with no choice saved, a dark device gets dark", bg(page) == DARK_BG and page.inner_text("#theme-toggle").strip().lower() == "light")
+    check("with no choice saved, a dark device gets dark", bg(page) == DARK_BG and page.get_attribute("#theme-toggle", "aria-label") == "Switch to light mode")
     page.emulate_media(color_scheme="light")
     page.wait_for_timeout(100)
-    check("and follows the device when it changes", bg(page) == LIGHT_BG and page.inner_text("#theme-toggle").strip().lower() == "dark")
+    check("and follows the device when it changes", bg(page) == LIGHT_BG and page.get_attribute("#theme-toggle", "aria-label") == "Switch to dark mode")
+    context.close()
+
+    # ---------- sunrise / sunset (a location set in .env) ----------
+    def with_location(route):
+        body = route.fetch().text().replace('<html lang="en">', '<html lang="en" data-sun="43.6500,-79.3800">')
+        route.fulfill(body=body, content_type="text/html")
+
+    context = browser.new_context(timezone_id=TZ, locale="en-US", viewport={"width": 1000, "height": 900}, color_scheme="light")
+    page = context.new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route(BASE + "/", with_location)
+    page.clock.install(time=NOW)
+    page.goto(BASE)
+    page.wait_for_selector("#habit-list .habit")
+    # Toronto, 11 Oct 2026: sunrise 07:25, sunset 18:43 (EDT) by the NOAA solar calculator
+    times = page.evaluate("(() => { const t = sunTimes(Date.UTC(2026, 9, 11, 16), 43.65, -79.38); return [t.rise, t.set].map(ms => new Date(ms).toISOString()); })()")
+    rise = datetime.datetime.fromisoformat(times[0].replace("Z", "+00:00"))
+    sset = datetime.datetime.fromisoformat(times[1].replace("Z", "+00:00"))
+    check("sunrise and sunset are worked out to within a few minutes", abs((rise - datetime.datetime(2026, 10, 11, 11, 25, tzinfo=datetime.timezone.utc)).total_seconds()) < 300
+          and abs((sset - datetime.datetime(2026, 10, 11, 22, 43, tzinfo=datetime.timezone.utc)).total_seconds()) < 300, str(times))
+    check("after sunset it is dark, even on a light device", bg(page) == DARK_BG and page.get_attribute("#theme-toggle", "aria-label") == "Switch to light mode")
+    page.click("#theme-toggle")
+    check("the toggle overrides it", bg(page) == LIGHT_BG)
+    page.reload()
+    page.wait_for_selector("#habit-list .habit")
+    check("the override survives a reload", bg(page) == LIGHT_BG)
+    page.clock.fast_forward("09:00:00")  # 07:30, after sunrise
+    page.wait_for_timeout(200)
+    check("after sunrise it is light", bg(page) == LIGHT_BG)
+    page.clock.fast_forward("12:00:00")  # 19:30, after sunset
+    page.wait_for_timeout(200)
+    check("the override ended at sunrise, so the next sunset turns it dark", bg(page) == DARK_BG, bg(page))
+    context.close()
+
+    context = browser.new_context(timezone_id=TZ, locale="en-US", viewport={"width": 1000, "height": 900}, color_scheme="dark")
+    page = context.new_page()
+    page.route(BASE + "/", with_location)
+    page.clock.install(time=NOW - datetime.timedelta(hours=10))  # 12:30 the same day
+    page.add_init_script("document.addEventListener('DOMContentLoaded', () => { window.__themeAtParse = document.documentElement.dataset.theme || null; })")
+    page.goto(BASE)
+    page.wait_for_selector("#habit-list .habit")
+    check("at midday it is light, even on a dark device", bg(page) == LIGHT_BG)
+    check("and that is set before the page paints", page.evaluate("window.__themeAtParse") == "light")
     context.close()
 
     # ---------- phones ----------
@@ -156,10 +203,8 @@ with sync_playwright() as p:
         check(f"{width}px today: no sideways scroll", overflow() <= 0, str(overflow()))
         check(f"{width}px today: nothing off screen", offscreen() == [], str(offscreen()))
         check(f"{width}px today: touch targets at least 40px", small_targets() == [], str(small_targets()))
-        mast = page.locator(".masthead").bounding_box()
-        check(f"{width}px: masthead stays compact", mast["height"] < 110, str(mast["height"]))
-        gap = page.evaluate("document.querySelector('.masthead nav').getBoundingClientRect().left - document.querySelector('.masthead > span').getBoundingClientRect().right")
-        check(f"{width}px: masthead name and links don't touch", gap >= 10, str(gap))
+        head = page.locator(".dayhead").bounding_box()
+        check(f"{width}px: the date line stays compact", head["height"] < 120, str(head["height"]))
         page.screenshot(path=f"/shots/phone-{width}-today.png", full_page=True)
 
         # tapping works with touch
@@ -177,13 +222,24 @@ with sync_playwright() as p:
             check(f"{width}px {period}: no sideways scroll", overflow() <= 0, str(overflow()))
             check(f"{width}px {period}: nothing off screen", offscreen() == [], str(offscreen()))
         page.locator("#periods >> text=30D").tap()
-        page.locator("#arrange").tap()
-        check(f"{width}px arranging: nothing off screen", overflow() <= 0 and offscreen() == [], str(offscreen()))
-        check(f"{width}px arranging: touch targets at least 40px", small_targets() == [], str(small_targets()))
-        page.locator("#arrange").tap()
+        for section in ("habits", "people", "tasks", "try"):
+            page.locator(f"[data-edit={section}] .pen-button").tap()
+            page.locator(f"[data-edit={section}] [aria-label^='Add a']").tap()
+            check(f"{width}px editing {section}: nothing off screen", overflow() <= 0 and offscreen() == [], str(offscreen()))
+            check(f"{width}px editing {section}: touch targets at least 40px", small_targets() == [], str(small_targets()))
+            if width == 320:
+                page.screenshot(path=f"/shots/phone-320-editing-{section}.png", full_page=True)
+            page.locator(f"[data-edit={section}] [aria-label='Done editing']").tap()
 
-        for name, button in (("habits", "#edit-habits"), ("people", "#edit-people"), ("tasks", "#edit-tasks"), ("try", "#edit-try"), ("notes", "#open-notes"), ("record", "#open-record")):
-            page.locator(button).tap()
+        for name in ("habits", "people", "tasks", "try", "notes", "record"):
+            if name == "notes":
+                page.locator("#open-record").tap()
+                page.locator("#open-notes").tap()
+            elif name == "record":
+                page.locator("#open-record").tap()
+            else:
+                page.locator(f"[data-edit={name}] .pen-button").tap()
+                page.locator(f"[data-edit={name}] >> text=More").tap()
             if name == "try":
                 page.locator("#tried-list .try >> text=Change").tap()
             inner = page.evaluate("n => { const d = document.getElementById('panel-' + n); return d.scrollWidth - d.clientWidth; }", name)
@@ -196,6 +252,8 @@ with sync_playwright() as p:
             if width == 320:
                 page.screenshot(path=f"/shots/phone-320-{name}.png")
             page.locator(f"#panel-{name} .panel-close").tap()
+            if page.locator(f"[data-edit={name}].editing").count():
+                page.locator(f"[data-edit={name}] [aria-label='Done editing']").tap()
         page.locator("#theme-toggle").tap()
         check(f"{width}px: theme toggle works by touch", bg(page) == DARK_BG)
         if width == 390:

@@ -8,5 +8,10 @@ services:
     ports:
       # Set HABIT_BIND in .env to listen on one address only (e.g. 127.0.0.1)
       - "${HABIT_BIND:-0.0.0.0}:5000:5000"
+    environment:
+      # Optional, in .env: where to take sunrise/sunset from, so the page turns dark at sunset and
+      # light at sunrise. Decimal degrees, east positive (e.g. 43.65 / -79.38). Unset: follow the device.
+      SUN_LATITUDE: "${SUN_LATITUDE:-}"
+      SUN_LONGITUDE: "${SUN_LONGITUDE:-}"
     volumes:
       - ./data:/data

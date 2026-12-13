@@ -44,7 +44,7 @@ tests/e2e/run.sh             # browser checks, all five scripts
 tests/e2e/run.sh layout.py   # just one
 ```
 
-The browser checks run Playwright in Docker against a throwaway instance on `127.0.0.1:5001`, so they need Docker but nothing installed on the host, and never touch the live container or its data. The first run downloads a browser image of about 2 GB. `core.py` covers the ledger and the statistics (seeded history with hand-worked expected numbers); `day.py` covers ratings, notes, task undo, reordering and removing habits, areas, people and pressing a past day; `try.py` covers To try; `layout.py` covers colour, the theme toggle and phone widths; `fit.py` covers fitting on one screen, shortened lists, folding, arranging, panels and the empty page. The clock is faked to 22:30 on 11 Oct 2026 in Toronto, a time when the UTC date is already the next day.
+The browser checks run Playwright in Docker against a throwaway instance on `127.0.0.1:5001`, so they need Docker but nothing installed on the host, and never touch the live container or its data. The first run downloads a browser image of about 2 GB. `core.py` covers the ledger and the statistics (seeded history with hand-worked expected numbers); `day.py` covers ratings, notes, task undo, editing lists in place (reorder, rename, delete, add), areas, people, the Full record and pressing a past day; `try.py` covers To try; `layout.py` covers colour, the theme toggle and phone widths; `fit.py` covers the one-screen layout (no page scroll, lists scrolling in their boxes, a crowded tracker), panels and the empty page. The clock is faked to 22:30 on 11 Oct 2026 in Toronto, a time when the UTC date is already the next day.
 
 ## Layout
 
@@ -52,7 +52,7 @@ The browser checks run Playwright in Docker against a throwaway instance on `127
 - `templates/index.html` — the single page: the sheet (everything on one screen, no tabs) and the `<dialog>` panels that open beside it.
 - `static/script.js` — all frontend logic: date helpers, statistics, rendering, and fitting the sheet to the window.
 - `static/style.css` — all styling. Colours and fonts are CSS variables at the top. The dark values are listed twice on purpose: once for a device that asks for dark, once for `data-theme="dark"` set by the toggle. Change both together.
-- `static/fonts/` — Fraunces (variable, roman and italic) and IBM Plex Mono, served locally so the page works without internet.
+- `static/fonts/` — Fraunces, IBM Plex Sans 500 and IBM Plex Mono 500, served locally so the page works without internet. (The italic Fraunces file is no longer used.)
 
 ## The page
 
@@ -61,18 +61,18 @@ There are no tabs. The sheet holds everything, top to bottom:
 - **The day**: date, count, previous / next day. Every tick, rating and note applies to the day on screen.
 - **The ledger** (`renderLedger`): one row per habit with its days across, its rate, change, streak and best, and a tick. Under it, all habits together and the day ratings in the same columns. The period buttons (7D to All) set the columns: days when they fit, otherwise weeks, otherwise months (`ledgerColumns`). Pressing a square only shows that day; it never changes anything. The column headings sort, and a third press returns to the owner's order.
 - **The day, People, Days since, To try**: the things to fill in.
-- **Record**: figures, weekdays, areas and recent notes for the period. It folds.
+- **Record**: one line under the day (completion for the period); figures, weekdays, areas and recent notes are in the Full record panel.
 
 Editing and the longer records are in panels (`PANELS`, `openPanel`): habits, people, tasks, try, notes, record. Reordering, renaming, deleting and areas exist only in the panels. `#error` and `#tip` are moved into an open panel because a modal dialog covers the rest of the page. Old `#/record` and `#/try` bookmarks open the matching panel.
 
-- **Fitting** (`fitSheet`): from 760px wide the page must not scroll. Every size is a multiple of `--s`; the largest `--s` that fits is found by halving. If the smallest doesn't fit, `FIT_STEPS` gives things up in order: long lists ("3 more"), add boxes, the record, the summary rows, and last of all habits ("Show 5 more habits"). Below 760px it is one scrolling column.
-- **Arrange** shows Move buttons on the sections; the order is per device (`todayOrder`, `recordOrder`).
-- The light/dark toggle follows the device until pressed, then is remembered (applied by a small inline script in `<head>` before first paint).
+- **Layout** (`fitSheet`): from 760px wide the page fills the window and never scrolls; the habits and each list scroll inside their own box (`markOverflow` adds the bottom fade). `fitLists` shares the right column so short lists keep every row and the longest scroll. Below 760px it is one scrolling column.
+- **Editing in place** (`EDIT_SECTIONS`, `renderEditList`, `startAdding`): the pencil beside a heading turns that list into boxes; ✓ or Escape finishes; More opens the list's panel.
+- **Light / dark**: with `SUN_LATITUDE` / `SUN_LONGITUDE` in `.env` (git-ignored; never commit the owner's location) it is light from sunrise to sunset and dark otherwise, and the toggle overrides that until the next sunrise or sunset. Without them it follows the device and the toggle pins a choice. The sun maths and `pickTheme()` are in the inline script in `<head>` so the theme is set before first paint; `script.js` re-applies it every minute and on waking.
 - **To try** deliberately does not recommend things; the owner fills it in. Text containing a web link is split into a title and a link.
 
 ## Design
 
-**Read `DESIGN.md` before changing anything the user sees.** It holds the colour roles, type scale, reusable components, behaviour rules and phone requirements. In short: a printed-ledger look (paper, ink, hairline rules, square corners, Fraunces serif plus IBM Plex Mono labels); Prussian blue for what is done, chosen or current; vermilion kept rare; red / yellow / green only for the day rating; no cards, shadows, gradients, emoji, new colours or anything loaded from the internet.
+**Read `DESIGN.md` before changing anything the user sees.** It holds the colour roles, type scale, reusable components, behaviour rules and phone requirements. In short: a printed-ledger look (paper, ink, hairline rules, slightly rounded corners, no italics, Fraunces for content plus IBM Plex Sans labels); Prussian blue for what is done, chosen or current; vermilion kept rare; red / yellow / green only for the day rating; no cards, shadows, gradients, emoji, new colours or anything loaded from the internet.
 
 After a UI change, run `tests/e2e/run.sh` and look at the screenshots it saves in `tests/e2e/shots/`.
 

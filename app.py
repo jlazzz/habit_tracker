@@ -287,9 +287,21 @@ def clean_name(data):
     name = data.get('name')
     return name.strip() if isinstance(name, str) else ''
 
+def sun_location():
+    """SUN_LATITUDE / SUN_LONGITUDE (decimal degrees, east positive) switch the page to dark at sunset
+    and light at sunrise. Unset or invalid: the page follows the device's light/dark setting."""
+    try:
+        lat = float(os.environ.get("SUN_LATITUDE", ""))
+        lon = float(os.environ.get("SUN_LONGITUDE", ""))
+    except ValueError:
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return f"{lat:.4f},{lon:.4f}"
+
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template('index.html', sun=sun_location())
 
 @app.route('/habits', methods=['GET', 'POST'])
 def manage_habits():

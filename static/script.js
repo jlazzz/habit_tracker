@@ -4,7 +4,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const PERIOD_TITLES = { '7': 'Last 7 days', '30': 'Last 30 days', '90': 'Last 90 days', '365': 'Last year', 'all': 'All time' };
 // Narrowest a day can be drawn in the ledger before days are grouped into weeks, then months
 const MIN_CELL_SLOT = 8;
-const SORT_LABELS = { rate: 'Rate', change: 'Change', streak: 'Streak', best: 'Best', name: 'Name' };
+const SORT_LABELS = { streak: 'Streak' };
 // Longer periods are charted per week; a bar per day gets too thin to read
 const MAX_DAILY_BARS = 92;
 const MIN_BAR_SLOT = 5;
@@ -19,8 +19,8 @@ const TRY_KINDS = [{ value: 'place', label: 'Place', plural: 'Places' }, { value
 const AREAS = [{ value: 'body', label: 'Body' }, { value: 'mind', label: 'Mind' }, { value: 'people', label: 'People' }, { value: 'learning', label: 'Learning' }];
 // Wording for the two "days since" lists: things to do now and then, and people to stay in touch with
 const SINCE_LISTS = {
-    task: { list: 'task-list', edit: 'task-edit', logs: 'logs', empty: 'Nothing is being counted yet.', done: 'Done today', short: 'Done', times: 'Done', never: 'Never done' },
-    person: { list: 'people-list', edit: 'people-edit', logs: 'people-logs', empty: 'No one yet. Add someone to stay close to.', done: 'In touch today', short: 'In touch', times: 'In touch', never: 'Not in touch yet' },
+    task: { list: 'task-list', edit: 'task-edit', logs: 'logs', count: 'task-count', section: 'tasks', empty: 'Nothing is being counted yet. Press the pencil to add something.', done: 'Done today', short: 'Done', times: 'Done', never: 'Never done' },
+    person: { list: 'people-list', edit: 'people-edit', logs: 'people-logs', count: 'people-count', section: 'people', empty: 'No one yet. Press the pencil to add someone.', done: 'In touch today', short: 'In touch', times: 'In touch', never: 'Not in touch yet' },
 };
 
 const state = {
@@ -33,10 +33,11 @@ const state = {
     openTry: null,            // id of the done item whose rating and note are open for editing
     day: startOfToday(),      // the day shown on the Today view
     period: loadSetting('period', '30'),
-    sort: loadSetting('ledgerSort', null),        // null: the order set in Edit habits
-    allHabits: false,         // every habit shown, with the sections below put away
-    recordOpen: loadSetting('recordOpen', true),
+    sort: loadSetting('ledgerSort', null),        // null: the owner's own order
+    editing: null,            // the section whose list is open for editing in place, if any
 };
+// Only the streak can be sorted on now; an older saved sort goes back to the owner's order
+if (state.sort && !SORT_LABELS[state.sort.key]) state.sort = null;
 
 // ---------- dates ----------
 // All dates are the viewer's local calendar dates as YYYY-MM-DD.
@@ -637,11 +638,8 @@ function fillHabitRow(row, entry) {
     const stats = row.querySelector('.stats');
     stats.innerHTML = '';
     stats.setAttribute('data-tip', entry.active
-        ? `${entry.done} of ${pluralDays(entry.active)} · streak ${pluralDays(entry.streak)} · best ${entry.best}` : 'Not started in this period');
-    stats.appendChild(el('span', 'rate', formatPercent(entry.rate)));
-    stats.appendChild(el('span', 'change', entry.change === null ? '' : formatChange(entry.change).replace('no change', '=')));
+        ? `${formatPercent(entry.rate)} · ${entry.done} of ${pluralDays(entry.active)} · streak ${pluralDays(entry.streak)} · best ${entry.best}` : 'Not started in this period');
     stats.appendChild(el('span', 'streak', String(entry.streak)));
-    stats.appendChild(el('span', 'best', String(entry.best)));
 }
 
 // Tick or untick a habit for the day on screen. The row updates at once; the server follows.
@@ -653,62 +651,10 @@ async function setHabitDay(habit, row, done) {
     const { summary } = ledgerSummary();
     fillHabitRow(row, summary.entries.find(entry => entry.habit === habit));
     renderTally();
-    renderSummaryRows();
     renderRecord();
 
     const saved = await api('PUT', `/habits/${habit.id}/history/${dayString}`, { done });
     if (!saved) fetchHabits();
-}
-
-// Under the habits: all of them together, and the day ratings, in the same columns
-function renderSummaryRows() {
-    const { summary, ledger } = shown;
-    const byDay = new Map(summary.daily.map(d => [localDateString(d.date), d]));
-    fillCells(document.getElementById('all-cells'), ledger, column => {
-        let active = 0;
-        let done = 0;
-        for (let date = column.from; date <= column.to; date = addDays(date, 1)) {
-            const d = byDay.get(localDateString(date));
-            active += d.active;
-            done += d.done;
-        }
-        if (!active) return null;
-        return { share: done / active, tip: `${columnLabel(column)} · ${done} of ${active} (${formatPercent(done / active)})` };
-    });
-    document.getElementById('chart-unit').textContent = `Share done, per ${ledger.unit}`;
-
-    fillCells(document.getElementById('rating-cells'), ledger, column => {
-        const ratings = [];
-        let note = '';
-        for (let date = column.from; date <= column.to; date = addDays(date, 1)) {
-            const entry = state.days[localDateString(date)];
-            if (entry && entry.rating) ratings.push(entry.rating);
-            if (entry && entry.note) note = entry.note;
-        }
-        const single = column.from.getTime() === column.to.getTime();
-        const level = ratings.length ? Math.round(ratings.reduce((sum, r) => sum + r, 0) / ratings.length) : null;
-        const counts = [...RATINGS].reverse().map(({ value, label }) => [ratings.filter(r => r === value).length, label.toLowerCase()]);
-        let what = ratings.length ? counts.filter(c => c[0]).map(c => c.join(' ')).join(', ') : 'not rated';
-        if (single) {
-            what = ratingLabel(level).toLowerCase();
-            if (note) what += ` · ${note.length > 60 ? `${note.slice(0, 60).trim()}…` : note}`.replace(/\s+/g, ' ');
-        }
-        return { share: level ? level / 3 : 0, level, noted: Boolean(note), tip: `${columnLabel(column)} · ${what}` };
-    });
-
-    // The legend doubles as the count of each rating in the period
-    const from = localDateString(summary.range.from);
-    const to = localDateString(summary.range.to);
-    const rated = Object.keys(state.days).filter(d => d >= from && d <= to && state.days[d].rating);
-    const legend = document.getElementById('rating-legend');
-    legend.innerHTML = '';
-    [...RATINGS].reverse().forEach(({ value, label }) => {
-        const item = document.createElement('span');
-        item.appendChild(ratingMark(value));
-        item.appendChild(document.createTextNode(label));
-        item.appendChild(el('b', '', String(rated.filter(d => state.days[d].rating === value).length)));
-        legend.appendChild(item);
-    });
 }
 
 function renderLedger() {
@@ -722,10 +668,14 @@ function renderLedger() {
         button.textContent = SORT_LABELS[button.dataset.sort] + (active ? (state.sort.descending ? ' ↓' : ' ↑') : '');
     });
 
+    if (state.editing === 'habits') {
+        renderEditList('habits');
+        return;
+    }
     const habitList = document.getElementById('habit-list');
     habitList.innerHTML = '';
     if (state.habits.length === 0) {
-        habitList.appendChild(el('li', 'empty', 'Nothing here yet. Add your first habit above.'));
+        habitList.appendChild(el('li', 'empty', 'Nothing here yet. Press the pencil to add your first habit.'));
     }
     sortEntries(summary.entries, state.sort).forEach(entry => {
         const habit = entry.habit;
@@ -743,7 +693,6 @@ function renderLedger() {
         const name = el('label', 'name');
         name.htmlFor = checkbox.id;
         name.appendChild(el('span', 'name-text', habit.name));
-        if (areaLabel(habit.area)) name.appendChild(el('span', 'label', areaLabel(habit.area)));
 
         const tick = el('label', 'tick');
         tick.htmlFor = checkbox.id;
@@ -756,10 +705,9 @@ function renderLedger() {
         li.appendChild(row);
         habitList.appendChild(li);
     });
-    renderSummaryRows();
 }
 
-// Edit habits: order, name, area, delete
+// The habits panel (the list's More link): order, name, area, delete
 function renderHabitPanel() {
     const list = document.getElementById('habit-edit');
     list.innerHTML = '';
@@ -787,12 +735,10 @@ function renderToday() {
 
     document.getElementById('view').classList.toggle('past', daysAgo > 0);
     document.getElementById('day-label').textContent =
-        daysAgo === 0 ? 'Today' : daysAgo === 1 ? 'Yesterday' : `${daysAgo} days ago`;
+        daysAgo === 0 ? '' : daysAgo === 1 ? 'Yesterday' : `${daysAgo} days ago`;
     document.getElementById('tick-head').textContent = daysAgo === 0 ? 'Today' : `${day.getDate()} ${day.toLocaleDateString('en-US', { month: 'short' })}`;
     const title = document.getElementById('day-title');
-    title.innerHTML = '';
-    title.appendChild(el('em', '', `${day.toLocaleDateString('en-US', { weekday: 'long' })},`));
-    title.appendChild(document.createTextNode(` ${day.getDate()} ${day.toLocaleDateString('en-US', { month: 'long' })}`));
+    title.textContent = `${day.toLocaleDateString('en-US', { weekday: 'long' })}, ${day.getDate()} ${day.toLocaleDateString('en-US', { month: 'long' })}`;
     document.getElementById('day-next').disabled = daysAgo === 0;
     document.getElementById('day-today').hidden = daysAgo === 0;
     renderTally();
@@ -826,10 +772,7 @@ async function flushNote() {
     pendingNote.date = null;
     const saved = await saveDay(date, { note: document.getElementById('day-note').value });
     if (pendingNote.date === null) document.getElementById('note-status').textContent = saved ? 'Saved' : 'Not saved';
-    if (saved && shown) {
-        renderSummaryRows();
-        renderRecentNotes(shown.summary);
-    }
+    if (saved && shown) renderRecentNotes(shown.summary);
 }
 
 function noteChanged() {
@@ -872,8 +815,6 @@ function renderDayEntry() {
     fillRating(document.getElementById('rating'), entry.rating, async (rating) => {
         await saveDay(dayString, { rating });
         renderDayEntry();
-        ledgerSummary();
-        renderSummaryRows();
     });
 
     // Leave the box alone while it is being typed in
@@ -904,6 +845,11 @@ function sinceText(task, today) {
 function renderSinceList(kind, today) {
     const wording = SINCE_LISTS[kind];
     const items = itemsOfKind(kind);
+    document.getElementById(wording.count).textContent = items.length || '';
+    if (state.editing === wording.section) {
+        renderEditList(wording.section);
+        return;
+    }
     const list = document.getElementById(wording.list);
     list.innerHTML = '';
     if (items.length === 0) list.appendChild(el('li', 'empty', wording.empty));
@@ -924,7 +870,7 @@ function renderSinceList(kind, today) {
     });
 }
 
-// Edit people / Edit tasks: names and deleting
+// The people and tasks panels (each list's More link): names, deleting and the log
 function renderSincePanel(kind) {
     const wording = SINCE_LISTS[kind];
     const items = itemsOfKind(kind);
@@ -1019,11 +965,20 @@ function tryEditActions(item, nameElement) {
 }
 
 // On the sheet: what is waiting, newest first, each with its Done button
+function openTries() {
+    return state.tries.filter(item => !item.done).sort((a, b) => b.id - a.id);
+}
+
 function renderTryList() {
-    const open = state.tries.filter(item => !item.done).sort((a, b) => b.id - a.id);
+    const open = openTries();
+    document.getElementById('try-count').textContent = open.length || '';
+    if (state.editing === 'try') {
+        renderEditList('try');
+        return;
+    }
     const list = document.getElementById('try-list');
     list.innerHTML = '';
-    if (open.length === 0) list.appendChild(el('li', 'empty', 'Nothing waiting. Add something to try.'));
+    if (open.length === 0) list.appendChild(el('li', 'empty', 'Nothing waiting. Press the pencil to add something.'));
     open.forEach(item => {
         const li = el('li', 'task');
         const name = el('span', 'name', item.title);
@@ -1463,7 +1418,7 @@ function renderAreas(summary) {
     const rated = named.filter(group => group.rate !== null).sort((a, b) => a.rate - b.rate);
     const sentences = [];
     if (empty.length === named.length) {
-        sentences.push('No habit has an area yet. Press Edit habits to give each one an area.');
+        sentences.push('No habit has an area yet. Press the pencil beside Habits, then More, to give each one an area.');
     } else {
         if (empty.length) {
             const list = empty.length === 1 ? empty[0] : `${empty.slice(0, -1).join(', ')} or ${empty[empty.length - 1]}`;
@@ -1534,20 +1489,16 @@ function renderLogs(kind, today) {
     }
 }
 
+// The one line under the day; the rest of the record is in the Full record panel
 function renderRecord() {
     const { summary } = shown;
-    const toggle = document.getElementById('record-toggle');
-    document.getElementById('record-title').textContent = `Record: ${PERIOD_TITLES[state.period].toLowerCase()}`;
-    toggle.setAttribute('aria-expanded', String(state.recordOpen));
-    document.getElementById('record-range').textContent = summary.range.days === 1
+    document.getElementById('record-title').textContent = PERIOD_TITLES[state.period];
+    document.getElementById('record-rate').textContent = formatPercent(summary.rate);
+    document.getElementById('record').setAttribute('data-tip', summary.range.days === 1
         ? longDate(summary.range.to)
-        : `${longDate(summary.range.from)} to ${longDate(summary.range.to)}`;
+        : `${longDate(summary.range.from)} to ${longDate(summary.range.to)}`);
     document.querySelectorAll('#periods button').forEach(button =>
         button.setAttribute('aria-pressed', String(button.dataset.period === state.period)));
-    renderFigures(summary);
-    renderWeekdays(summary);
-    renderAreas(summary);
-    renderRecentNotes(summary);
 }
 
 // ---------- panels ----------
@@ -1560,6 +1511,10 @@ const PANELS = {
     try: () => renderTry(),
     notes: () => renderNotes(shown.summary),
     record: () => {
+        renderFigures(shown.summary);
+        renderWeekdays(shown.summary);
+        renderAreas(shown.summary);
+        renderRecentNotes(shown.summary);
         renderRatingCalendar(shown.summary, shown.today);
         renderChart(shown.summary);
         renderEntries(shown.summary, shown.today);
@@ -1600,7 +1555,7 @@ document.querySelectorAll('dialog.panel').forEach(panel => {
     panel.addEventListener('click', (e) => { if (e.target === panel) panel.close(); });
     panel.addEventListener('close', () => {
         if (openPanelName()) return;
-        document.querySelector('.masthead').after(document.getElementById('error'));
+        document.querySelector('.dayhead').after(document.getElementById('error'));
         document.body.appendChild(document.getElementById('tip'));
         document.getElementById('tip').hidden = true;
         state.openTry = null;
@@ -1615,6 +1570,7 @@ document.querySelectorAll('[data-open]').forEach(button =>
 // ---------- page ----------
 
 function render() {
+    renderEditTools();
     renderToday();
     renderTryList();
     renderRecord();
@@ -1622,143 +1578,247 @@ function render() {
     fitSheet();
 }
 
-// ---------- fitting the page on one screen ----------
-// From 760px wide the whole page should be taken in without scrolling. The stylesheet sizes
-// everything from --s. This picks the largest --s that fits. If even the smallest doesn't, long
-// lists are cut short ("3 more") and the add boxes give way (they are also in each Edit panel); then the
-// record is folded away, then the summary rows of the ledger, and only then are habits left out.
+// ---------- the layout ----------
+// From 760px wide the page fills the window and never scrolls: the habits and each list scroll inside
+// their own box instead, and a box that has more below it fades out at the bottom. Below 760px it is
+// one column that scrolls.
 
 const oneScreen = window.matchMedia('(min-width: 760px)');
-const MAX_SCALE = 1.35;
-const MIN_SCALE = 0.75;
-const FIT_STEPS = [
-    {}, { rows: 6 }, { rows: 5 }, { rows: 4 }, { rows: 4, tight: true }, { rows: 3, tight: true }, { rows: 4, fold: true }, { rows: 3, fold: true }, { rows: 3, fold: true, tight: true },
-    { rows: 2, fold: true, tight: true }, { rows: 1, fold: true, tight: true }, { rows: 1, fold: true, tight: true, bare: true },
-    ...[12, 10, 8, 6, 5, 4, 3].map(habits => ({ rows: 1, fold: true, tight: true, bare: true, habits })),
-];
 
-// Show at most `limit` rows of a list; the button after it says how many are left out
-function limitRows(list, button, limit, label) {
-    const rows = [...list.children];
-    const keep = rows.length > limit ? limit : rows.length;
-    rows.forEach((row, i) => { row.hidden = i >= keep; });
-    button.hidden = keep === rows.length && !button.dataset.less;
-    if (!button.hidden) button.textContent = label(rows.length - keep);
+function markOverflow() {
+    document.querySelectorAll('.scroll').forEach(list => {
+        list.classList.toggle('more-below', list.scrollHeight - list.scrollTop - list.clientHeight > 2);
+    });
 }
+document.querySelectorAll('.scroll').forEach(list => list.addEventListener('scroll', markOverflow, { passive: true }));
 
-function applyFit({ rows = Infinity, fold = false, tight = false, bare = false, habits = Infinity }, scale) {
-    const sheet = document.getElementById('sheet');
-    sheet.style.setProperty('--s', scale);
-    document.querySelectorAll('[data-more]').forEach(button =>
-        limitRows(document.getElementById(button.dataset.more), button, rows, left => `${left} more`));
-    const more = document.getElementById('habits-more');
-    more.dataset.less = state.allHabits ? 'yes' : '';
-    limitRows(document.getElementById('habit-list'), more, state.allHabits ? Infinity : habits,
-        left => (state.allHabits ? 'Show fewer habits' : `Show ${left} more ${left === 1 ? 'habit' : 'habits'}`));
-    sheet.classList.toggle('all-habits', state.allHabits);
-    sheet.classList.toggle('tight', tight);
-    sheet.classList.toggle('bare', bare);
-    sheet.classList.toggle('folded', fold || !state.recordOpen);
-    document.getElementById('record-toggle').setAttribute('aria-expanded', String(!fold && state.recordOpen));
+// The lists share the side column. A list that fits keeps its full height; only the longest ones give
+// way and scroll, so a long People list never cuts a row off a short one.
+function fitLists() {
+    const column = document.querySelector('.side-col');
+    const bands = [...column.children];
+    bands.forEach(band => { band.style.flex = ''; });
+    if (!oneScreen.matches) return;
+    const gap = parseFloat(getComputedStyle(column).rowGap) || 0;
+    const needs = bands.map(band => {
+        const list = band.querySelector('.scroll');
+        return band.offsetHeight - list.clientHeight + list.scrollHeight;
+    });
+    let room = column.clientHeight - gap * (bands.length - 1);
+    let left = bands.length;
+    const sizes = [];
+    [...needs.keys()].sort((a, b) => needs[a] - needs[b]).forEach(i => {
+        sizes[i] = Math.min(needs[i], room / left);
+        room -= sizes[i];
+        left--;
+    });
+    bands.forEach((band, i) => { band.style.flex = `${i === bands.length - 1 ? 1 : 0} 0 ${Math.floor(sizes[i])}px`; });
 }
 
 function fitSheet() {
-    if (!oneScreen.matches) {
-        state.allHabits = false;
-        applyFit({}, 1);
-        fitNote();
-        return;
-    }
     fitNote();
-    const page = document.documentElement;
-    const fits = (step, scale) => {
-        applyFit(step, scale);
-        return page.scrollHeight <= page.clientHeight;
-    };
-    const step = FIT_STEPS.find(candidate => fits(candidate, MIN_SCALE)) || FIT_STEPS[FIT_STEPS.length - 1];
-    // Every habit asked for: the sections below are put away, and the list may be longer than the screen
-    let low = MIN_SCALE;
-    let high = MAX_SCALE;
-    if (fits(step, high)) return;
-    for (let i = 0; i < 6; i++) {
-        const middle = (low + high) / 2;
-        if (fits(step, middle)) low = middle;
-        else high = middle;
-    }
-    applyFit(step, low);
+    fitLists();
+    markOverflow();
 }
 
-document.getElementById('habits-more').addEventListener('click', () => {
-    state.allHabits = !state.allHabits;
-    fitSheet();
-});
+// ---------- editing a list in place ----------
+// The pencil beside a heading turns that list into text boxes: type to rename, × deletes (pressed twice),
+// ↑ ↓ reorder habits, + adds. The ✓ finishes. "More" opens the list's panel for its history and details.
 
-document.getElementById('record-toggle').addEventListener('click', () => {
-    const folded = document.getElementById('sheet').classList.contains('folded');
-    // Folded only because there is no room: the full record is the way to see it
-    if (folded && state.recordOpen) {
-        openPanel('record');
-        return;
-    }
-    state.recordOpen = folded;
-    saveSetting('recordOpen', state.recordOpen);
-    fitSheet();
-});
+const EDIT_SECTIONS = {
+    habits: { list: 'habit-list', noun: 'habit', panel: 'habits',
+        items: () => state.habits, add: addHabit, rename: renameHabit, remove: deleteHabit, move: moveHabit },
+    people: { list: 'people-list', noun: 'person', panel: 'people',
+        items: () => itemsOfKind('person'), add: (name) => addTask(name, 'person'), rename: renameTask, remove: deleteTask },
+    tasks: { list: 'task-list', noun: 'task', panel: 'tasks',
+        items: () => itemsOfKind('task'), add: (name) => addTask(name, 'task'), rename: renameTask, remove: deleteTask },
+    try: { list: 'try-list', noun: 'thing to try', panel: 'try',
+        items: () => openTries().map(item => ({ id: item.id, name: item.title })), add: addTry,
+        rename: (id, title) => updateTry(id, { title }), remove: deleteTry },
+};
 
-// ---------- reordering sections ----------
-// Each row of sections can be rearranged. Arrange gives each heading Move buttons; the order is remembered on this device.
+const ICONS = {
+    pen: 'M1.5 10.5 L2.2 7.8 L8.6 1.4 L10.6 3.4 L4.2 9.8 Z',
+    check: 'M2 6.5 L5 9.2 L10.2 3',
+    plus: 'M6 1.5 V10.5 M1.5 6 H10.5',
+    up: 'M6 10.5 V1.5 M2.5 5 L6 1.5 L9.5 5',
+    down: 'M6 1.5 V10.5 M2.5 7 L6 10.5 L9.5 7',
+    cross: 'M2.5 2.5 L9.5 9.5 M9.5 2.5 L2.5 9.5',
+};
 
-const BLOCK_ORDERS = { 'today-blocks': 'todayOrder', 'record-blocks': 'recordOrder' };
+function iconButton(icon, label, className, onClick) {
+    const button = textButton('', `icon-button ${className}`.trim(), onClick);
+    button.setAttribute('aria-label', label);
+    button.setAttribute('data-tip', label);
+    const image = svg('svg', { viewBox: '0 0 12 12', 'aria-hidden': 'true' });
+    image.appendChild(svg('path', { d: ICONS[icon] }));
+    button.appendChild(image);
+    return button;
+}
 
-function applyBlockOrder(containerId) {
-    const container = document.getElementById(containerId);
-    const saved = loadSetting(BLOCK_ORDERS[containerId], []);
-    const blocks = [...container.children];
-    // Sections not in the saved order (new ones) keep their place after the known ones
-    const rank = (block) => {
-        const index = saved.indexOf(block.dataset.section);
-        return index === -1 ? saved.length + blocks.indexOf(block) : index;
-    };
-    [...blocks].sort((a, b) => rank(a) - rank(b)).forEach(block => container.appendChild(block));
-    [...container.children].forEach((block, i, all) => {
-        block.querySelector('.moves [data-move="-1"]').disabled = i === 0;
-        block.querySelector('.moves [data-move="1"]').disabled = i === all.length - 1;
+// × asks for a second press within four seconds before it deletes
+function deleteButton(name, onDelete) {
+    let timer = null;
+    const button = iconButton('cross', `Delete ${name}`, 'delete', () => {
+        if (button.classList.contains('armed')) {
+            clearTimeout(timer);
+            onDelete();
+            return;
+        }
+        button.classList.add('armed');
+        button.setAttribute('aria-label', `Press again to delete ${name}`);
+        button.setAttribute('data-tip', 'Press again to delete');
+        timer = setTimeout(() => {
+            button.classList.remove('armed');
+            button.setAttribute('aria-label', `Delete ${name}`);
+            button.setAttribute('data-tip', `Delete ${name}`);
+        }, 4000);
+    });
+    button.appendChild(el('span', 'armed-text', 'Delete'));
+    return button;
+}
+
+function renderEditTools() {
+    document.querySelectorAll('[data-edit]').forEach(section => {
+        const name = section.dataset.edit;
+        const editing = state.editing === name;
+        const title = section.querySelector('h2').textContent;
+        section.classList.toggle('editing', editing);
+        const tools = section.querySelector('.edit-tools');
+        tools.innerHTML = '';
+        if (!editing) {
+            tools.appendChild(iconButton('pen', `Edit ${title}`, 'pen-button', () => setEditing(name)));
+            return;
+        }
+        tools.appendChild(iconButton('check', 'Done editing', 'pen-button on', () => setEditing(null)));
+        tools.appendChild(iconButton('plus', `Add a ${EDIT_SECTIONS[name].noun}`, 'pen-button on', () => startAdding(name)));
+        const more = textButton('More', 'text-button link', () => openPanel(EDIT_SECTIONS[name].panel));
+        more.setAttribute('aria-haspopup', 'dialog');
+        more.setAttribute('data-tip', `History and details for ${title}`);
+        tools.appendChild(more);
     });
 }
 
-function moveBlock(containerId, block, direction) {
-    const container = document.getElementById(containerId);
-    const order = [...container.children].map(b => b.dataset.section);
-    const from = order.indexOf(block.dataset.section);
-    const to = from + direction;
-    if (to < 0 || to >= order.length) return;
-    [order[from], order[to]] = [order[to], order[from]];
-    saveSetting(BLOCK_ORDERS[containerId], order);
-    applyBlockOrder(containerId);
-    fitSheet();
+function setEditing(name) {
+    // Leaving a box saves what was typed in it
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    state.editing = name;
+    render();
 }
 
-Object.keys(BLOCK_ORDERS).forEach(containerId => {
-    [...document.getElementById(containerId).children].forEach(block => {
-        const head = block.querySelector('.section-head');
-        const title = head.querySelector('h2').textContent;
-        const moves = el('span', 'moves');
-        [[-1, '← Move', 'up'], [1, 'Move →', 'down']].forEach(([direction, label, word]) => {
-            const button = textButton(label, 'text-button', () => moveBlock(containerId, block, direction));
-            button.dataset.move = String(direction);
-            button.setAttribute('aria-label', `Move the ${title} section ${word}`);
-            moves.appendChild(button);
+let rebuilding = false;   // a list being redrawn; its boxes losing focus is not someone leaving them
+
+function renderEditList(name) {
+    const config = EDIT_SECTIONS[name];
+    const list = document.getElementById(config.list);
+    // A save elsewhere redraws the list: keep the box being typed in, and a half-typed new one
+    const active = list.contains(document.activeElement) ? document.activeElement : null;
+    const keep = active && active.dataset.id ? { id: active.dataset.id, value: active.value, at: active.selectionStart } : null;
+    const adding = list.querySelector('.adding input');
+    const addingValue = adding ? adding.value : null;
+    const addingFocused = adding && adding === active;
+
+    rebuilding = true;
+    list.innerHTML = '';
+    rebuilding = false;
+    const items = config.items();
+    if (items.length === 0 && addingValue === null) list.appendChild(el('li', 'empty', 'Nothing here yet. Press + to add one.'));
+    items.forEach((item, i) => {
+        const li = el('li', 'edit-row');
+        if (config.move) {
+            const up = iconButton('up', `Move ${item.name} up`, '', () => config.move(item.id, -1));
+            const down = iconButton('down', `Move ${item.name} down`, '', () => config.move(item.id, 1));
+            up.disabled = i === 0;
+            down.disabled = i === items.length - 1;
+            li.append(up, down);
+        }
+        const input = el('input', 'rename');
+        input.type = 'text';
+        input.value = item.name;
+        input.dataset.id = String(item.id);
+        input.setAttribute('aria-label', `Rename ${item.name}`);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                input.blur();
+            }
+            if (e.key === 'Escape') {
+                input.value = item.name;
+                input.blur();
+            }
         });
-        // Keep the move buttons and whatever was already on the right of the heading together
-        const tools = el('div', 'head-tools');
-        tools.appendChild(moves);
-        if (head.children[1]) tools.appendChild(head.children[1]);
-        head.appendChild(tools);
+        input.addEventListener('change', () => {
+            if (rebuilding) return;
+            const value = input.value.trim();
+            if (value && value !== item.name) config.rename(item.id, value);
+            else input.value = item.name;
+        });
+        li.append(input, deleteButton(item.name, () => config.remove(item.id)));
+        list.appendChild(li);
     });
-    applyBlockOrder(containerId);
+    if (addingValue !== null) startAdding(name, addingValue, addingFocused);
+    if (keep) {
+        const box = list.querySelector(`input[data-id="${keep.id}"]`);
+        if (box) {
+            box.value = keep.value;
+            box.focus();
+            box.setSelectionRange(keep.at, keep.at);
+        }
+    }
+    fitSheet();
+}
+
+// A blank row at the bottom of the list. Enter adds it and leaves a fresh blank row for the next one;
+// leaving the box adds what is in it, or takes the empty row away.
+function startAdding(name, value = '', focus = true) {
+    const config = EDIT_SECTIONS[name];
+    const list = document.getElementById(config.list);
+    let li = list.querySelector('.adding');
+    if (!li) {
+        const empty = list.querySelector('.empty');
+        if (empty) empty.remove();
+        li = el('li', 'edit-row adding');
+        const input = el('input', 'rename');
+        input.type = 'text';
+        input.setAttribute('aria-label', `New ${config.noun}`);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const text = input.value.trim();
+                if (!text) return;
+                input.value = '';
+                config.add(text);
+            }
+            if (e.key === 'Escape') {
+                input.value = '';
+                input.blur();
+            }
+        });
+        input.addEventListener('blur', () => {
+            if (rebuilding || !li.isConnected) return;
+            const text = input.value.trim();
+            li.remove();
+            if (text) config.add(text);
+            fitSheet();
+        });
+        li.appendChild(input);
+        list.appendChild(li);
+    }
+    const input = li.querySelector('input');
+    if (value) input.value = value;
+    if (focus) {
+        input.focus();
+        li.scrollIntoView({ block: 'nearest' });
+    }
+    fitSheet();
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.editing && !document.querySelector('dialog[open]')
+        && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) setEditing(null);
 });
 
-// Every add box works the same, on the sheet and in the panels
+// The add boxes in the panels
 const ADDERS = {
     habit: addHabit,
     task: (name) => addTask(name, 'task'),
@@ -1789,14 +1849,6 @@ window.addEventListener('pagehide', () => {
         body: JSON.stringify({ note: document.getElementById('day-note').value }) });
 });
 
-document.getElementById('arrange').addEventListener('click', () => {
-    const arranging = document.body.classList.toggle('arranging');
-    const button = document.getElementById('arrange');
-    button.setAttribute('aria-pressed', String(arranging));
-    button.textContent = arranging ? 'Done arranging' : 'Arrange';
-    fitSheet();
-});
-
 // Pressing a day in the ledger puts that day on screen
 document.getElementById('ledger').addEventListener('click', (e) => {
     const cell = e.target.closest('[data-day]');
@@ -1815,7 +1867,7 @@ document.querySelector('.ledger-head').addEventListener('click', (e) => {
     const key = e.target.dataset.sort;
     if (!key) return;
     // First press sorts (highest first, A to Z for names), the second flips it, the third goes back to your own order
-    const first = key !== 'name';
+    const first = true;
     if (!state.sort || state.sort.key !== key) state.sort = { key, descending: first };
     else if (state.sort.descending === first) state.sort = { key, descending: !first };
     else state.sort = null;
@@ -1824,7 +1876,9 @@ document.querySelector('.ledger-head').addEventListener('click', (e) => {
 });
 
 // ---------- light / dark ----------
-// With no saved choice the page follows the device; the toggle pins one or the other on this device.
+// pickTheme() and sunTheme() live in the inline script in <head>, so the theme is set before first paint.
+// With SUN_LATITUDE / SUN_LONGITUDE set it is light from sunrise to sunset, and the toggle overrides that
+// until the next sunrise or sunset. Without them it follows the device, and the toggle pins a choice.
 
 const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -1835,8 +1889,8 @@ function currentTheme() {
 function renderThemeToggle() {
     const other = currentTheme() === 'dark' ? 'light' : 'dark';
     const toggle = document.getElementById('theme-toggle');
-    toggle.textContent = other === 'dark' ? 'Dark' : 'Light';
     toggle.setAttribute('aria-label', `Switch to ${other} mode`);
+    toggle.setAttribute('data-tip', `Switch to ${other} mode`);
     // Colour the phone browser's own bars to match the page
     document.querySelector('meta[name="theme-color"]').content =
         getComputedStyle(document.documentElement).getPropertyValue('--paper').trim();
@@ -1844,11 +1898,19 @@ function renderThemeToggle() {
 
 document.getElementById('theme-toggle').addEventListener('click', () => {
     const theme = currentTheme() === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = theme;
-    saveSetting('theme', theme);
-    renderThemeToggle();
+    const sun = window.sunTheme(Date.now());
+    saveSetting('theme', { theme, until: sun ? sun.until : null });
+    applyTheme();
 });
-systemDark.addEventListener('change', renderThemeToggle);
+
+function applyTheme() {
+    window.pickTheme();
+    renderThemeToggle();
+}
+systemDark.addEventListener('change', applyTheme);
+// Sunrise and sunset come round while the page is open, and a laptop may wake from sleep past one
+setInterval(applyTheme, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) applyTheme(); });
 renderThemeToggle();
 
 // Old bookmarks to the pages this one replaced

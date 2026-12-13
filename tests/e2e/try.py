@@ -52,17 +52,31 @@ with sync_playwright() as p:
     open_titles = lambda: [n.inner_text() for n in page.locator("#try-edit .name").all()]
     done_titles = lambda: [n.inner_text() for n in page.locator("#tried-list .name").all()]
 
+    def open_try_panel():
+        """The To try panel opens from the list's More link, shown while the list is being edited"""
+        if not page.locator("[data-edit=try].editing").count():
+            page.click("[data-edit=try] .pen-button")
+        page.click("[data-edit=try] >> text=More")
+
+    def stop_editing():
+        if page.locator("[data-edit=try].editing").count():
+            page.click("[data-edit=try] [aria-label='Done editing']")
+
     # ---------- on the sheet ----------
     check("the section starts empty with a hint", "add something" in lower("#try-list"))
-    page.fill("#try-input", "Quick idea")
-    page.locator("#try-form button").click()
+    page.click("[data-edit=try] .pen-button")
+    page.click("[data-edit=try] [aria-label='Add a thing to try']")
+    page.keyboard.type("Quick idea")
+    page.keyboard.press("Enter")
+    page.wait_for_function("[...document.querySelectorAll('#try-list .edit-row input')].some(e => e.value === 'Quick idea' && e.dataset.id)")
+    stop_editing()
     page.wait_for_selector("#try-list .task")
     check("added from the sheet", tries()["Quick idea"]["kind"] is None and page.inner_text("#try-list .name") == "Quick idea")
     api("DELETE", f"/tries/{tries()['Quick idea']['id']}")
     page.reload()
     page.wait_for_selector("#rating button")
-    page.click("#edit-try")
-    check("Edit list opens the panel", page.is_visible("#panel-try"))
+    open_try_panel()
+    check("More opens the panel", page.is_visible("#panel-try"))
     check("starts empty with a hint", lower("#try-tally") == "0 to try" and "add something" in lower("#try-edit") and lower("#tried-list") == "nothing done yet.")
 
     # ---------- adding ----------
@@ -108,7 +122,7 @@ with sync_playwright() as p:
     filters.nth(3).click()
     page.reload()
     page.wait_for_selector("#try-list .name")
-    page.click("#edit-try")
+    open_try_panel()
     check("filter survives a reload",  open_titles() == ["Pottery class"])
     filters.nth(0).click()
 
@@ -164,6 +178,7 @@ with sync_playwright() as p:
     check("deleted", "javascript:alert(2)" not in tries())
     page.screenshot(path="/shots/try-desktop.png", full_page=True)
     page.keyboard.press("Escape")
+    stop_editing()
     page.locator("#try-list .task", has_text="Ramen place").locator("button").click()
     page.wait_for_selector("#tried-list .try-editor")
     check("Done on the sheet opens the rating in the panel", page.is_visible("#panel-try") and tries()["Ramen place"]["done"] == day(0))
@@ -198,7 +213,7 @@ with sync_playwright() as p:
     page.set_viewport_size({"width": 390, "height": 844})
     page.keyboard.press("Escape")
     page.wait_for_timeout(300)
-    page.click("#edit-try")
+    open_try_panel()
     page.locator("#tried-list .try >> text=Change").first.click()
     sw, cw = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
     check("phone: no sideways scroll with everything open", sw <= cw, f"{sw} > {cw}")
@@ -208,7 +223,7 @@ with sync_playwright() as p:
     page.set_viewport_size({"width": 1000, "height": 1400})
     page.keyboard.press("Escape")
     page.click("#theme-toggle")
-    page.click("#edit-try")
+    open_try_panel()
     page.wait_for_timeout(300)
     page.screenshot(path="/shots/try-dark.png", full_page=True)
 

@@ -498,3 +498,17 @@ def test_v4_db_is_migrated(monkeypatch, tmp_path):
     assert [h["area"] for h in client.get('/habits').get_json()] == ["body"]
     assert [t["kind"] for t in client.get('/tasks').get_json()] == ["person"]
     assert (tmp_path / "backups" / "data-pre-migration-v5.db").exists()
+
+
+def test_sun_location_is_optional_and_checked(monkeypatch):
+    import app as app_module
+    monkeypatch.delenv("SUN_LATITUDE", raising=False)
+    monkeypatch.delenv("SUN_LONGITUDE", raising=False)
+    assert app_module.sun_location() is None
+    monkeypatch.setenv("SUN_LATITUDE", "43.65")
+    monkeypatch.setenv("SUN_LONGITUDE", "-79.38")
+    assert app_module.sun_location() == "43.6500,-79.3800"
+    monkeypatch.setenv("SUN_LONGITUDE", "200")
+    assert app_module.sun_location() is None
+    monkeypatch.setenv("SUN_LONGITUDE", "west")
+    assert app_module.sun_location() is None

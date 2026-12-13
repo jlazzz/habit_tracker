@@ -1,7 +1,8 @@
-"""Browser checks for the Today / Record redesign. Run with tests/e2e/run.sh"""
+"""Browser checks for the habits, editing in place and the record's numbers. Run with tests/e2e/run.sh"""
 import datetime
 import json
 import sys
+import time
 import urllib.request
 
 from playwright.sync_api import sync_playwright
@@ -26,6 +27,15 @@ def api(method, path, payload=None):
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req) as res:
         return json.loads(res.read())
+
+
+def until(condition, tries=50):
+    """Wait for something the page saves to reach the server"""
+    for _ in range(tries):
+        if condition():
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def day(back):
@@ -73,15 +83,17 @@ with sync_playwright() as p:
 
     # ---------- Today ----------
     check("no outside requests", external == [], str(external))
-    check("local fonts loaded", page.evaluate("document.fonts.check('20px Fraunces') && document.fonts.check('11px \"IBM Plex Mono\"')"))
-    check("one page: habits, sections and record together, no tabs", all(page.is_visible(q) for q in ("#ledger", "#today-blocks", "#record")) and page.locator(".masthead a").count() == 0)
+    check("local fonts loaded", page.evaluate("document.fonts.check('20px Fraunces') && document.fonts.check('13px \"IBM Plex Sans\"') && document.fonts.check('10px \"IBM Plex Mono\"')"))
+    check("one page: habits, the day, the lists and the record line together, no top bar",
+          all(page.is_visible(q) for q in ("#ledger", ".day", ".side-col", "#record")) and page.locator(".masthead").count() == 0)
     check("headline is the local day", page.inner_text("#day-title").split() == ["Sunday,", "11", "October"], page.inner_text("#day-title"))
-    check("label says Today", page.inner_text("#day-label").lower() == "today")
+    check("no label on today", page.inner_text("#day-label") == "")
     rows = page.locator("#habit-list .habit")
     check("three habits listed", rows.count() == 3)
     check("tally 1 of 3", page.get_attribute("#tally", "aria-label") == "1 of 3 habits done", page.get_attribute("#tally", "aria-label"))
     check("Read is ticked, others not", [rows.nth(i).locator("input").is_checked() for i in range(3)] == [True, False, False])
-    check("streak caption", rows.nth(0).locator(".stats").get_attribute("data-tip") == "28 of 30 days · streak 5 days · best 23", rows.nth(0).locator(".stats").get_attribute("data-tip"))
+    check("streak caption", rows.nth(0).locator(".stats").get_attribute("data-tip") == "93% · 28 of 30 days · streak 5 days · best 23", rows.nth(0).locator(".stats").get_attribute("data-tip"))
+    check("only the streak is shown", rows.nth(0).locator(".stats").inner_text() == "5", rows.nth(0).locator(".stats").inner_text())
     check("next-day disabled on today", page.is_disabled("#day-next") and not page.is_visible("#day-today"))
 
     # tick by clicking the row itself
@@ -89,7 +101,7 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#tally .count').innerText === '2\'")
     check("clicking the row ticks it for the local date", day(0) in api("GET", "/habits")[1]["done"])
     check("row marked done + streak updates", "done" in rows.nth(1).get_attribute("class")
-          and rows.nth(1).locator(".stats").get_attribute("data-tip") == "6 of 30 days · streak 2 days · best 20", rows.nth(1).locator(".stats").get_attribute("data-tip"))
+          and rows.nth(1).locator(".stats").get_attribute("data-tip") == "20% · 6 of 30 days · streak 2 days · best 20", rows.nth(1).locator(".stats").get_attribute("data-tip"))
     rows.nth(2).locator(".tick").click()
     page.wait_for_function("document.getElementById('tally').className.includes('complete')")
     check("all done -> tally 3 of 3", page.get_attribute("#tally", "aria-label") == "3 of 3 habits done")
@@ -125,159 +137,154 @@ with sync_playwright() as p:
     page.wait_for_timeout(300)
     check("and can be undone", day(5) not in api("GET", "/habits")[0]["done"])
     page.click("#day-today")
-    check("return to today", page.inner_text("#day-label").lower() == "today" and page.is_disabled("#day-next"))
+    check("return to today", page.inner_text("#day-label") == "" and page.is_disabled("#day-next"))
 
     # tasks
     tasks = page.locator("#task-list .task")
     check("task shows days since", tasks.nth(0).locator(".since b").inner_text() == "2" and tasks.nth(0).locator(".since .label").inner_text().lower() == "days ago")
     check("never-done task", tasks.nth(1).locator(".since").inner_text() == "Never")
     check("HTML in names is literal text", tasks.nth(1).locator(".name").inner_text() == '<img src=x onerror="alert(1)">' and page.locator("#task-list img").count() == 0)
+    check("the list heading counts its items", page.inner_text("#task-count") == "2")
     tasks.nth(1).locator("button").click()
     page.wait_for_function("document.querySelectorAll('#task-list .task')[1].querySelector('.since').innerText === 'Today'")
     t = api("GET", "/tasks")
     check("done-today logs the local date", t[1]["last_done"] == day(0) and t[1]["log"] == [day(0)], str(t[1]))
 
-    # edit mode: rename + delete + add
-    check("row actions hidden until editing", not page.locator("#habit-edit .actions").first.is_visible())
-    page.click("#edit-habits")
-    check("row actions shown when editing", page.locator("#habit-edit .actions").first.is_visible())
-    page.locator("#habit-edit li").nth(2).locator("text=Rename").click()
-    page.keyboard.type("Stretching")
-    page.keyboard.press("Enter")
-    page.wait_for_function("document.querySelectorAll('#habit-edit .name')[2].innerText === 'Stretching'")
+    # editing in place: the pencil turns the habits into boxes to rename, × to delete, + to add
+    check("no edit boxes until the pencil is pressed", page.locator("#habit-list .edit-row").count() == 0)
+    page.click("[data-edit=habits] .pen-button")
+    edits = page.locator("#habit-list .edit-row")
+    check("pencil opens the habits for editing", edits.count() == 3 and not page.is_visible(".ledger-head"))
+    box = edits.nth(2).locator("input")
+    box.fill("Stretching")
+    box.press("Enter")
+    until(lambda: api("GET", "/habits")[2]["name"] == "Stretching")
     h = api("GET", "/habits")[2]
     check("rename keeps id, history and ticks nothing", h["id"] == stretch and h["name"] == "Stretching" and h["done"] == [day(3), day(2), day(1)], str(h))
-    page.fill("#habit-input-2", "Stretching")
-    page.locator("#habit-form-2 button").click()
+    page.click("[data-edit=habits] [aria-label='Add a habit']")
+    check("+ opens a blank row, focused", page.evaluate("document.activeElement.closest('.adding') !== null"))
+    page.keyboard.type("Stretching")
+    page.keyboard.press("Enter")
     page.wait_for_selector("#error:not([hidden])")
     check("duplicate shows an error", page.inner_text("#error") == "Habit already exists")
-    page.fill("#habit-input-2", "Temp")
-    page.locator("#habit-form-2 button").click()
-    page.wait_for_function("document.querySelectorAll('#habit-list .habit').length === 4")
+    page.keyboard.type("Temp")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelectorAll('#habit-list .edit-row:not(.adding)').length === 4")
     check("new habit starts today (local)", api("GET", "/habits")[3]["created"] == day(0), str(api("GET", "/habits")[3]))
-    delete = page.locator("#habit-edit li").nth(3).locator("button.danger")
+    check("after Enter a fresh blank row waits for the next one", page.evaluate("document.activeElement.closest('.adding') !== null && document.activeElement.value === ''"))
+    up = page.locator("#habit-list .edit-row").nth(3).locator("[aria-label='Move Temp up']")
+    up.click()
+    until(lambda: api("GET", "/habits")[2]["name"] == "Temp")
+    check("↑ moves a habit up", [x["name"] for x in api("GET", "/habits")] == ["Read", "Run", "Temp", "Stretching"])
+    delete = page.locator("#habit-list .edit-row").nth(2).locator(".delete")
     delete.click()
-    check("delete needs a second click", len(api("GET", "/habits")) == 4 and delete.inner_text().lower() == "click again to delete")
+    check("delete needs a second press", len(api("GET", "/habits")) == 4 and "armed" in delete.get_attribute("class") and delete.inner_text().strip().lower() == "delete")
     delete.click()
-    page.wait_for_function("document.querySelectorAll('#habit-list .habit').length === 3")
-    check("deleted on confirm", len(api("GET", "/habits")) == 3)
-    page.locator("#panel-habits .panel-close").click()
+    page.wait_for_function("document.querySelectorAll('#habit-list .edit-row:not(.adding)').length === 3")
+    check("deleted on confirm", [x["name"] for x in api("GET", "/habits")] == ["Read", "Run", "Stretching"])
+    page.click("[data-edit=habits] [aria-label='Done editing']")
+    page.wait_for_selector("#habit-list .habit")
+    check("✓ finishes editing, and an empty new row is dropped", page.locator("#habit-list .habit").count() == 3 and page.locator("#habit-list .edit-row").count() == 0 and page.is_visible(".ledger-head"))
 
     # ---------- Record ----------
-    check("defaults to 30 days", page.text_content("#record-title") == "Record: last 30 days" and page.text_content("#record-range") == "12 September 2026 to 11 October 2026", page.inner_text("#record-range"))
+    check("defaults to 30 days", page.text_content("#record-title") == "Last 30 days" and page.get_attribute("#record", "data-tip") == "12 September 2026 to 11 October 2026", page.get_attribute("#record", "data-tip"))
 
     def figures():
-        return [[x for x in f.inner_text().split("\n") if x.strip()] for f in page.locator(".figure").all()]
-
-    def entries():
-        out = []
-        for e in page.locator("#habit-list .habit").all():
-            rate = " ".join(x for x in (e.locator(".rate").inner_text(), e.locator(".change").inner_text()) if x)
-            out.append((e.locator(".name-text").inner_text(), rate, e.locator(".stats").get_attribute("data-tip")))
+        """The figures in the Full record panel, which is opened and closed again to read them"""
+        page.click("#open-record")
+        out = [[x for x in f.inner_text().split("\n") if x.strip()] for f in page.locator("#figures .figure").all()]
+        page.locator("#panel-record .panel-close").click()
         return out
+
+    def tips():
+        return [(e.locator(".name-text").inner_text(), e.locator(".stats").get_attribute("data-tip")) for e in page.locator("#habit-list .habit").all()]
 
     # 30d by hand: Read 28/30, Run 5/30 (1,8,15,22,29 days ago), Stretching 3/10 -> 36/70 = 51%
     # previous 30d (30..59 ago): Read 0/30, Run 20/30, Stretching not started -> 20/60 = 33% -> +18
+    check("the record line gives the completion", page.inner_text("#record-rate") == "51%", page.inner_text("#record-rate"))
     f = figures()
     check("30d completion", f[0][1] == "51%" and "▲ 18 pts" in f[0][2], str(f[0]))
     check("30d check-offs", f[1][1] == "36" and f[1][2] == "of 70 possible", str(f[1]))
-    # perfect days: days where all active done: 1,2,3 days ago all three; 8,15,22,29 ago (before Stretching started at 9 ago? 8 ago is after) ->
-    # 8 ago: Stretching active, not done -> no. 15, 22, 29 ago: Read+Run only, both done -> yes. Total 6.
+    # perfect days: 1,2,3 days ago all three; 15, 22, 29 ago Read+Run only, both done -> but Read misses... total 4
     check("30d perfect days", f[2][1] == "4" and f[2][2] == "of 30 days", str(f[2]))
-    check("starts in your own order", [x[0] for x in entries()] == ["Read", "Run", "Stretching"], str(entries()))
-    page.click("#sorts >> text=Rate")
-    e = entries()
-    check("sorting by rate puts the highest first", [x[0] for x in e] == ["Read", "Stretching", "Run"], str(e))
-    check("Read entry numbers", e[0][1] == "93% ▲ 93 pts" and e[0][2] == "28 of 30 days · streak 5 days · best 23", str(e[0]))
-    check("Stretching counts only since it started", e[1][1] == "30%" and e[1][2] == "3 of 10 days · streak 3 days · best 3", str(e[1]))
-    check("Run entry numbers", e[2][1] == "17% ▼ 50 pts" and e[2][2] == "5 of 30 days · streak 1 day · best 20", str(e[2]))
+    check("best weekday is Saturday", f[3][1] == "Sat", str(f[3]))
+    e = tips()
+    check("starts in your own order", [x[0] for x in e] == ["Read", "Run", "Stretching"], str(e))
+    check("Read numbers", e[0][1] == "93% · 28 of 30 days · streak 5 days · best 23", str(e[0]))
+    check("Stretching counts only since it started", e[2][1] == "30% · 3 of 10 days · streak 3 days · best 3", str(e[2]))
+    check("Run numbers", e[1][1] == "17% · 5 of 30 days · streak 1 day · best 20", str(e[1]))
 
-    # sorting
+    # sorting: only by streak now
     def order():
         return [x.inner_text() for x in page.locator("#habit-list .name-text").all()]
-    page.click("#sorts >> text=Rate")
-    check("clicking again reverses", order() == ["Run", "Stretching", "Read"], str(order()))
-    page.click("#sorts >> text=Rate")
-    check("a third press goes back to your own order", order() == ["Read", "Run", "Stretching"] and page.locator(".ledger-head [aria-pressed=true]").count() == 0, str(order()))
-    page.click(".ledger-head >> text=Name")
-    check("sort by name A-Z", order() == ["Read", "Run", "Stretching"], str(order()))
-    page.click("#sorts >> text=Best")
-    check("sort by best streak", order() == ["Read", "Run", "Stretching"], str(order()))
     page.click("#sorts >> text=Streak")
-    check("sort by current streak", order() == ["Read", "Stretching", "Run"], str(order()))
-    page.click("#sorts >> text=Change")
-    check("sort by change, no-data last", order() == ["Read", "Run", "Stretching"], str(order()))
-    page.click("#sorts >> text=Change")
-    check("reversed change still keeps no-data last", order() == ["Run", "Read", "Stretching"], str(order()))
-    check("active sort is marked", page.locator("#sorts button[aria-pressed=true]").inner_text().lower() == "change ↑")
+    check("sort by current streak, highest first", order() == ["Read", "Stretching", "Run"], str(order()))
+    page.click("#sorts >> text=Streak")
+    check("clicking again reverses", order() == ["Run", "Stretching", "Read"], str(order()))
+    page.click("#sorts >> text=Streak")
+    check("a third press goes back to your own order", order() == ["Read", "Run", "Stretching"] and page.locator(".ledger-head [aria-pressed=true]").count() == 0, str(order()))
+    page.click("#sorts >> text=Streak")
+    check("active sort is marked", page.locator("#sorts button[aria-pressed=true]").inner_text().lower() == "streak ↓")
 
-    # chart 30d
-    check("30 daily bars slots", page.locator("#all-cells > i").count() == 30)
-    tips = [h.get_attribute("data-tip") for h in page.locator("#all-cells > i").all()]
-    check("chart values", tips[-1] == "Sun 11 Oct · 1 of 3 (33%)" and tips[-2] == "Sat 10 Oct · 3 of 3 (100%)" and tips[0] == "Sat 12 Sep · 2 of 2 (100%)", f"{tips[0]} | {tips[-2]} | {tips[-1]}")
-    page.locator("#all-cells > i").nth(28).hover()
-    check("hover shows tooltip", page.is_visible("#tip") and page.inner_text("#tip") == "Sat 10 Oct · 3 of 3 (100%)", page.inner_text("#tip"))
-    page.screenshot(path="/shots/record-30-desktop.png", full_page=True)
-
-    # weekday: Run's pattern lands on one weekday (1 day ago = Saturday)
-    wd = {w.locator(".label").inner_text().lower(): w.get_attribute("data-tip") for w in page.locator("#weekdays .weekday").all()}
-    check("weekday breakdown has 7 rows", list(wd) == ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], str(list(wd)))
-    check("best weekday is Saturday", figures()[3][1] == "Sat", str(figures()[3]))
-
-    # calendars 30d: strip of 30 cells for Read, 10 for Stretching
+    # the ledger's squares: 30d strip of 30 cells for Read, 10 for Stretching
     cal = page.locator(".habit[data-habit='Read'] .cell-box")
-    check("30d calendar: a square per counted day", cal.count() == 30 and page.locator(".habit[data-habit='Stretching'] .cell-box").count() == 10)
-    check("30d calendar: done squares", sum(h == "100%" for h in page.locator(".habit[data-habit='Read'] .cell-box b").evaluate_all("bs => bs.map(b => b.style.height)")) == 28)
+    check("30d: a square per counted day", cal.count() == 30 and page.locator(".habit[data-habit='Stretching'] .cell-box").count() == 10)
+    check("30d: done squares", sum(h == "100%" for h in page.locator(".habit[data-habit='Read'] .cell-box b").evaluate_all("bs => bs.map(b => b.style.height)")) == 28)
+    page.locator(".habit[data-habit='Read'] .cell-box").nth(28).hover()
+    check("hover shows tooltip", page.is_visible("#tip") and page.inner_text("#tip") == "Sat 10 Oct · done", page.inner_text("#tip"))
+    page.screenshot(path="/shots/record-30-desktop.png", full_page=True)
 
     # 7 days: Read 5/7 (5,6 ago missed), Run 1/7, Stretching 3/7 -> 9/21 = 43%
     page.click("#periods >> text=7D")
     f = figures()
-    check("7d numbers", page.text_content("#record-title") == "Record: last 7 days" and f[0][1] == "43%" and f[1][1] == "9" and f[1][2] == "of 21 possible", str(f[:2]))
-    check("7d chart has 7 bars", page.locator("#all-cells > i").count() == 7)
-    page.screenshot(path="/shots/record-7-desktop.png", full_page=True)
+    check("7d numbers", page.text_content("#record-title") == "Last 7 days" and page.inner_text("#record-rate") == "43%" and f[0][1] == "43%" and f[1][1] == "9" and f[1][2] == "of 21 possible", str(f[:2]))
+    check("7d: 7 squares", page.locator(".habit[data-habit='Read'] .cell-box").count() == 7)
 
     # 90 days: Read 28/90, Run 25/90, Stretching 3/10 -> 56/190 = 29%
     page.click("#periods >> text=90D")
     f = figures()
     check("90d numbers", f[0][1] == "29%" and f[1][1] == "56" and f[1][2] == "of 190 possible", str(f[:2]))
-    check("90d chart is daily", page.locator("#all-cells > i").count() == 90 and "per day" in page.inner_text("#chart-unit").lower())
-    check("90d: still a square per day on a wide ledger", page.locator(".habit[data-habit='Read'] .cell-box").count() == 90)
+    # The lists sit beside the ledger, so at this width 90 days don't fit a square each and become weeks
+    n90 = page.locator(".habit[data-habit='Read'] .cell-box").count()
+    check("90d: grouped into weeks at this width", n90 in (13, 14), str(n90))
     page.screenshot(path="/shots/record-90-desktop.png", full_page=True)
 
     # 1 year: habits only exist for 100 days: Read 28/100, Run 25/100, Stretching 3/10 -> 56/210 = 27%
     page.click("#periods >> text=1Y")
     f = figures()
     check("1y numbers count only days since each habit started", f[0][1] == "27%" and f[1][2] == "of 210 possible" and f[2][2] == "of 100 days", str(f[:3]))
-    check("1y chart is weekly", "per week" in page.inner_text("#chart-unit").lower() and 52 <= page.locator("#all-cells > i").count() <= 54, str(page.locator("#all-cells > i").count()))
-    last = page.locator("#all-cells > i").last.get_attribute("data-tip")
-    check("weekly bucket tooltip", last == "Mon 5 Oct – Sun 11 Oct · 9 of 21 (43%)", last)
     check("1y: only weeks since the habit started are drawn", page.locator(".habit[data-habit='Read'] .cell-box").count() == 15, str(page.locator(".habit[data-habit='Read'] .cell-box").count()))
-    page.screenshot(path="/shots/record-1y-desktop.png", full_page=True)
+    last = page.locator(".habit[data-habit='Read'] .cell-box").last.get_attribute("data-tip")
+    check("weekly square tooltip", last == "Mon 5 Oct – Sun 11 Oct · 5 of 7", last)
 
     # all time
     page.click("#periods >> text=All")
     f = figures()
-    check("all-time numbers", page.text_content("#record-range") == "4 July 2026 to 11 October 2026" and f[0][1] == "27%" and f[0][2] == "nothing earlier to compare", f"{page.text_content('#record-range')} {f[0]}")
+    check("all-time numbers", page.get_attribute("#record", "data-tip") == "4 July 2026 to 11 October 2026" and f[0][1] == "27%" and f[0][2] == "nothing earlier to compare", f"{page.get_attribute('#record', 'data-tip')} {f[0]}")
 
-    # logs
-    page.click("#edit-tasks")
+    # logs: the list's More link, in edit mode
+    page.click("[data-edit=tasks] .pen-button")
+    page.click("[data-edit=tasks] >> text=More")
     logs = [[x for x in l.inner_text().split("\n") if x.strip()] for l in page.locator("#logs .log").all()]
     check("task log: count, last, interval", logs[0][0] == "Water mom's plants" and logs[0][1].lower() == "done 4 times"
           and logs[0][2] == "Last on Fri 9 Oct, 2 days ago · about every 9 days", str(logs[0]))
-
     page.locator("#panel-tasks .panel-close").click()
+    page.click("[data-edit=tasks] [aria-label='Done editing']")
 
-    # the full record keeps the charts with an axis and a calendar per habit
+    # the full record keeps the charts, the weekdays and a calendar per habit
     page.click("#open-record")
+    wd = [w.locator(".label").inner_text().lower() for w in page.locator("#weekdays .weekday").all()]
+    check("weekday breakdown has 7 rows", wd == ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], str(wd))
     check("full record: a chart, and an entry per habit", page.locator("#chart .bar").count() > 0 and page.locator("#entries .entry").count() == 3)
+    page.screenshot(path="/shots/record-panel.png")
     page.locator("#panel-record .panel-close").click()
 
     # settings persist
     page.click("#periods >> text=90D")
     page.reload()
     page.wait_for_selector("#habit-list .habit")
-    check("period and sort survive a reload", page.text_content("#record-title") == "Record: last 90 days"
-          and page.locator("#sorts button[aria-pressed=true]").inner_text().lower() == "change ↑")
+    check("period and sort survive a reload", page.text_content("#record-title") == "Last 90 days"
+          and page.locator("#sorts button[aria-pressed=true]").inner_text().lower() == "streak ↓")
 
     # ---------- phone + dark ----------
     page.set_viewport_size({"width": 390, "height": 844})
@@ -309,7 +316,7 @@ with sync_playwright() as p:
     # overnight rollover on Today
     page.clock.run_for(2 * 60 * 60 * 1000)
     page.wait_for_function("document.getElementById('day-title').innerText.includes('Monday')")
-    check("page left open moves to the new day", page.inner_text("#day-label").lower() == "today" and page.get_attribute("#tally", "aria-label") == "0 of 3 habits done", page.get_attribute("#tally", "aria-label"))
+    check("page left open moves to the new day", page.inner_text("#day-label") == "" and page.get_attribute("#tally", "aria-label") == "0 of 3 habits done", page.get_attribute("#tally", "aria-label"))
 
     check("no script alerts, no page errors", alerts == [] and errors == [], f"{alerts} {errors}")
     browser.close()
